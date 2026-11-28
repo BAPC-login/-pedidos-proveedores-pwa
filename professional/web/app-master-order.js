@@ -21,6 +21,9 @@ function signatureOf(value){try{return JSON.stringify(value||{})}catch{return St
 function payloadPart(cache,key,field){return cache?.[key]?.[field]||[]}
 
 async function loadSources(){
+  const settingsAndBudgets=Promise.all([loadProcurementSettings(false),api(`/api/budgets?month=${today().slice(0,7)}`).catch(()=>({budgets:[]}))]);
+  // Attach a rejection handler immediately while the independent bootstrap is in flight.
+  const optionalSources=settingsAndBudgets.then(value=>({value}),error=>({error}));
   let bootstrap=null;
   try{bootstrap=await api('/api/operations-bootstrap-v45',{timeout:18000})}catch(error){console.warn('master_bootstrap_fallback',error?.code||error?.message||error)}
   const cache=bootstrap?.cache||{};
@@ -31,7 +34,7 @@ async function loadSources(){
   if(!cache['/api/products'])missing.push(['/api/products','products']);
   if(!cache['/api/categories'])missing.push(['/api/categories','categories']);
   if(missing.length){const settled=await Promise.all(missing.map(([path])=>api(path)));settled.forEach((value,index)=>{cache[missing[index][0]]=value})}
-  const [settings,budgets]=await Promise.all([loadProcurementSettings(false),api(`/api/budgets?month=${today().slice(0,7)}`).catch(()=>({budgets:[]}))]);
+  const optional=await optionalSources;if(optional.error)throw optional.error;const [settings,budgets]=optional.value;
   Object.assign(state.cache,{locations:payloadPart(cache,'/api/locations','locations'),costCenters:payloadPart(cache,'/api/cost-centers','costCenters'),suppliers:payloadPart(cache,'/api/suppliers','suppliers'),products:payloadPart(cache,'/api/products','products'),categories:payloadPart(cache,'/api/categories','categories')});
   settingsCache=settings;return budgets.budgets||[];
 }
