@@ -1,5 +1,6 @@
 import {$,$$,esc,state,api,money} from './app-core.js';
 import {bindDynamic} from './app-actions.js';
+import {openModal} from './app-modal.js';
 import {registerRouteRenderer} from './app-router-v14.js';
 
 let metaCache=null;
@@ -26,7 +27,7 @@ function injectStyles(){
 }
 
 function lineChart(monthly){
-  const source=monthly||[],values=source.map(item=>Number(item.spend||item.estimatedSpend||0)),max=Math.max(1,...values),width=760,height=190,pad=22;
+  const source=monthly||[],values=source.map(item=>Number(item.spend||0)),max=Math.max(1,...values),width=760,height=190,pad=22;
   if(!source.length)return'<div class="v82-note">Sin compras facturadas en el período.</div>';
   const points=values.map((value,index)=>({x:values.length===1?width/2:pad+index*(width-pad*2)/(values.length-1),y:height-pad-value/max*(height-pad*2),value})),poly=points.map(point=>`${point.x},${point.y}`).join(' '),area=`${pad},${height-pad} ${poly} ${width-pad},${height-pad}`;
   return`<svg class="v82-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Evolución de compras">${[.33,.66,1].map(step=>`<line class="v82-chart-grid" x1="${pad}" x2="${width-pad}" y1="${height-pad-step*(height-pad*2)}" y2="${height-pad-step*(height-pad*2)}"/>`).join('')}<polygon class="v82-chart-area" points="${area}"/><polyline class="v82-chart-line" points="${poly}"/>${points.map(point=>`<circle class="v82-chart-dot" cx="${point.x}" cy="${point.y}" r="4"><title>${money(point.value)}</title></circle>`).join('')}</svg><div class="v82-chart-labels" style="--count:${Math.max(1,source.length)}">${source.map(item=>`<span>${esc(monthLabel(item.month).split(' ')[0])}</span>`).join('')}</div>`;
@@ -47,7 +48,22 @@ function renderSummary(analytics,finance){
   cards.push(kpi('Pedidos',String(Number(m.orders||0)),`${Number(m.received||0)} recibidos · ${Number(m.pending||0)} pendientes`));cards.push(kpi('Variación',`${delta>0?'+':''}${delta}%`,'vs. mes anterior',delta>0?'attention':delta<0?'positive':''));
   return`<section class="v82-kpis">${cards.join('')}</section>`;
 }
-function renderData(analytics,finance){const target=$('#v82DashboardContent');if(!target)return;target.innerHTML=`${renderSummary(analytics,finance)}<section class="v82-panels">${panel('Evolución de compras','Compra facturada por mes.',lineChart(analytics.monthly),true)}${panel('Flujo financiero','Transferencias realizadas frente a cargos con vencimiento.',cashFlow(finance),true)}${panel('Estado operacional','Pedidos según etapa del flujo.',statusGrid(analytics.statusBreakdown))}${panel('Principales proveedores','Participación del gasto facturado.',bars(analytics.topSuppliers,'name','spend'))}${panel('Gasto por categoría','Compra facturada por categoría.',bars(analytics.categorySpend,'category','spend'))}${panel('Gasto por centro','Compra facturada por centro de costo.',bars(analytics.costCenterSpend,'name','spend'))}</section>`}
+function renderData(analytics,finance){
+  const target=$('#v82DashboardContent');if(!target)return;
+  const d=analytics.descriptive||{};
+  const metrics=[['Facturas con importe positivo',String(d.count||0)],['Promedio',money(d.mean)],['Mediana',money(d.median)],['Mínimo',money(d.minimum)],['Máximo',money(d.maximum)],['Desviación estándar',money(d.standardDeviation)]];
+  const groups=[
+    {title:'Productos más pedidos',detail:'Número de pedidos emitidos que contienen el producto; máximo 20.',items:analytics.productOrderRank||[],label:'name',value:'orderCount',format:n=>String(n)+' pedidos'},
+    {title:'Categorías más pedidas',detail:'Pedidos distintos por categoría; un pedido puede incluir varias.',items:analytics.categoryOrderRank||[],label:'name',value:'orderCount',format:n=>String(n)+' pedidos'},
+    {title:'Gasto facturado por proveedor',detail:'Importes documentados, no pedidos estimados; principales 10.',items:analytics.topSuppliers||[],label:'name',value:'spend',format:money},
+    {title:'Gasto por categoría',detail:'Importes de líneas de factura vinculadas; principales 12.',items:analytics.categorySpend||[],label:'category',value:'spend',format:money},
+    {title:'Facturas asociadas a centros',detail:'Importes asociados; una factura puede estar vinculada a varios centros y los totales no son sumables.',items:analytics.costCenterSpend||[],label:'name',value:'spend',format:money}
+  ];
+  const ranking=(group,limit)=>'<div class="v82-bars">'+(group.items.slice(0,limit).map((item,index)=>'<div style="display:flex;gap:8px;justify-content:space-between;align-items:flex-start"><span style="overflow-wrap:anywhere;min-width:0">'+(index+1)+'. '+esc(item[group.label]||'Sin nombre')+'</span><strong style="white-space:nowrap">'+esc(group.format(Number(item[group.value]||0)))+'</strong></div>').join('')||'<div class="v82-note">Sin datos para estos filtros.</div>')+'</div>';
+  const groupPanels=groups.map((g,index)=>panel(g.title,g.detail,ranking(g,3)+'<button type="button" class="btn" style="margin-top:12px;width:100%" data-v105-rank="'+index+'">Ver detalle</button>')).join('');
+  target.innerHTML=`${renderSummary(analytics,finance)}<section class="v82-panels">${panel('Estadística descriptiva de facturas','Facturas con importe positivo en el período.', '<section class="v82-kpis">'+metrics.map(([label,value])=>kpi(label,value,'')).join('')+'</section>',true)}${panel('Evolución de compras','Compra facturada por mes.',lineChart(analytics.monthly),true)}${panel('Flujo financiero','Transferencias realizadas frente a cargos con vencimiento.',cashFlow(finance),true)}${panel('Estado operacional','Pedidos según etapa del flujo.',statusGrid(analytics.statusBreakdown))}${groupPanels}</section>`;
+  target.querySelectorAll('[data-v105-rank]').forEach(button=>button.onclick=()=>{const g=groups[Number(button.dataset.v105Rank)];if(g)openModal({eyebrow:'ESTADÍSTICAS',title:g.title,subtitle:g.detail,size:'large',hideSubmit:true,body:ranking(g,g.items.length)})});
+}
 function params(){const form=$('#v82DashboardFilters'),query=new URLSearchParams();if(!form)return query;new FormData(form).forEach((value,key)=>{if(value)query.set(key,String(value))});return query}
 async function load(){const target=$('#v82DashboardContent');if(!target)return;target.innerHTML='<div class="v82-loading">Actualizando resumen…</div>';const query=params();try{const [analyticsResult,financeResult]=await Promise.allSettled([api(`/api/dashboard/analytics-v40?${query}`,{fresh:true,timeout:30000}),api(`/api/dashboard/finance-v81?${query}`,{fresh:true,timeout:30000})]);if(analyticsResult.status!=='fulfilled')throw analyticsResult.reason;renderData(analyticsResult.value.analytics,financeResult.status==='fulfilled'?financeResult.value.finance:null)}catch(error){target.innerHTML=`<div class="v82-note" role="alert">${esc(error.message||'No se pudo cargar el resumen')}</div>`}}
 function setPeriod(days){const form=$('#v82DashboardFilters');if(!form)return;const to=new Date(),from=new Date();from.setDate(to.getDate()-days+1);form.elements.from.value=from.toISOString().slice(0,10);form.elements.to.value=to.toISOString().slice(0,10);$$('[data-v82-period]').forEach(button=>button.classList.toggle('active',Number(button.dataset.v82Period)===days));load()}
