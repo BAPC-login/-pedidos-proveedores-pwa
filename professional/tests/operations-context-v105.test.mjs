@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readProcurementContext,updateProcurementContext} from '../worker/src/api/procurement-context-v105.js';
+
+const db=new DatabaseSync(':memory:');
+db.exec(`
+CREATE TABLE orders(id TEXT,org_id TEXT,location_id TEXT,price INTEGER);
+CREATE TABLE invoices(id TEXT,org_id TEXT,price INTEGER);
+CREATE TABLE invoice_location_links(org_id TEXT,invoice_id TEXT,location_id TEXT);
+CREATE TABLE procurement_context_notes(version_id INTEGER PRIMARY KEY AUTOINCREMENT,org_id TEXT,entity_kind TEXT,entity_id TEXT,note TEXT,actor_id TEXT,created_at TEXT);
+INSERT INTO orders VALUES ('o','a','l',123),('other','b','l',999),('outside','a','x',321);
+INSERT INTO invoices VALUES ('i','a',456);
+INSERT INTO invoice_location_links VALUES ('a','i','l');
+`);
+const env={DB:{prepare(sql){return {bind(...params){const stmt=db.prepare(sql);return {first:async()=>stmt.get(...params),run:async()=>({meta:stmt.run(...params)})}}}}}};
+const actor={orgId:'a',userId:'u',role:'owner',locationScope:['l']};
+const update=(kind,id,note,version,a=actor)=>updateProcurementContext(new Request('https://test.local',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({note,version})}),env,a,kind,id);
+const read=(kind,id,a=actor)=>readProcurementContext(env,a,kind,id);
+assert.equal((await read('order','o')).version,0);
+const first=await update('order','o','Pedido Oktoberfest',0);
+assert.equal(first.note,'Pedido Oktoberfest');
+assert.ok(first.version>0);
+assert.equal((await update('order','o','Pedido Oktoberfest',first.version)).version,first.version);
+await assert.rejects(()=>update('order','o','stale',0),/observación cambió/i);
+await assert.rejects(()=>read('order','other'),/no encontrado/i);
+await assert.rejects(()=>read('order','outside'),/no encontrado/i);
+await assert.rejects(()=>update('order','o','denied',first.version,{...actor,role:'viewer'}),/rol no puede/i);
+const cleared=await update('order','o','',first.version);
+assert.equal(cleared.note,'');
+assert.ok(cleared.version>first.version);
+assert.equal((await update('invoice','i','Meet and fire',0)).note,'Meet and fire');
+assert.equal(db.prepare("SELECT price FROM orders WHERE id='o'").get().price,123);
+assert.equal(db.prepare("SELECT price FROM invoices WHERE id='i'").get().price,456);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM procurement_context_notes").get().n,3);
+db.close();
+console.log('v105 context: versioning, isolation, roles, history and unchanged prices PASS');
