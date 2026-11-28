@@ -87,3 +87,30 @@ const finished=await call('/api/orders/'+encodeURIComponent(orderId)+'/finalize'
 assert.equal(finished.status,'closed','order closes directly after invoice-driven reception');
 assert.equal(finished.invoicePending,false);
 console.log('DEV unified invoice reception v100: OK · ordered product, created supplier extra, accepted/rejected amounts, linked invoice and closure');
+
+ // v105: context, searchable history and actual order-frequency analytics.
+const eventNote='Pedido Oktoberfest QA '+suffix;
+const orderContextPath='/api/orders/'+encodeURIComponent(orderId)+'/context';
+const invoiceContextPath='/api/invoices/'+encodeURIComponent(invoice.invoice.id)+'/context';
+const initialOrderContext=(await call(orderContextPath)).context;
+assert.equal(initialOrderContext.note,'');
+const updatedOrderContext=(await call(orderContextPath,{method:'PUT',json:{note:eventNote,version:initialOrderContext.version}})).context;
+assert.equal(updatedOrderContext.note,eventNote);
+assert.ok(updatedOrderContext.version>initialOrderContext.version);
+const initialInvoiceContext=(await call(invoiceContextPath)).context;
+const updatedInvoiceContext=(await call(invoiceContextPath,{method:'PUT',json:{note:eventNote,version:initialInvoiceContext.version}})).context;
+assert.equal(updatedInvoiceContext.note,eventNote);
+const history=await call('/api/orders/advanced?'+new URLSearchParams({view:'history',q:eventNote}));
+assert.ok(history.orders.some(item=>item.id===orderId&&item.contextNote===eventNote),'archived order is searchable by current internal context');
+const search=await call('/api/finance/invoice-register?'+new URLSearchParams({q:eventNote,supplierId:supplier.id,from:today,to:today}));
+assert.ok(search.invoices.some(item=>item.id===invoice.invoice.id&&item.contextNote===eventNote),'invoice is searchable by current internal context');
+const invoiceSearch=await call('/api/finance/invoice-register?'+new URLSearchParams({q:number,supplierId:supplier.id}));
+assert.ok(invoiceSearch.invoices.some(item=>item.id===invoice.invoice.id),'general invoice search supports invoice number');
+const unchanged=(await call('/api/invoices/'+encodeURIComponent(invoice.invoice.id)+'/price-impact')).impact;
+assert.equal(unchanged.lines.find(line=>line.productId===created.id)?.currentPrice,595,'internal context never modifies historical prices');
+const stats=(await call('/api/dashboard/analytics-v40?'+new URLSearchParams({from:today,to:today,locationId:location.id,supplierId:supplier.id,costCenterId:center.id}))).analytics;
+assert.ok(stats.productOrderRank.some(item=>item.id===ordered.id&&item.orderCount>=1),'issued product is ranked');
+assert.ok(stats.categoryOrderRank.length>0,'category frequency includes uncategorized products if applicable');
+assert.ok(stats.topSuppliers.some(item=>item.id===supplier.id&&item.spend>=total),'actual invoice contributes to supplier spend');
+assert.ok(stats.descriptive.count>=1&&stats.descriptive.maximum>=total,'descriptive invoice statistics use actual documents');
+console.log('DEV v105: internal context, searchable history, invoice lookup, unchanged prices and dashboard rankings OK');
