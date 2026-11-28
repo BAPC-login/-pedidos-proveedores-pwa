@@ -48,9 +48,15 @@ const batch=createdBatch.batch||createdBatch;
 const orderId=batch.orders?.[0]?.id;
 assert.ok(orderId&&batch.batchId,'created QA order');
 await call('/api/order-batches/'+encodeURIComponent(batch.batchId)+'/emit',{method:'POST',json:{}});
+// Different invoice and receipt dates prove reception-anchored payment terms.
+const dateOffset=offset=>{const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)};
+const invoiceDate=dateOffset(-1),expectedDue=dateOffset(15);
+const termsPath='/api/suppliers/'+encodeURIComponent(supplier.id)+'/payment-terms';
+const priorTerms=(await call(termsPath)).paymentTerms;
+await call(termsPath,{method:'PUT',json:{type:'days',days:15,anchor:'reception'}});
 const physical=Math.max(.001,Number(relation.unitsPerOrderUnit||1)),number='QA-UNIFIED-'+suffix,net=2000,vat=380,total=2380;
 const invoice=await call('/api/invoices',{method:'POST',json:{
-  supplierId:supplier.id,locationId:location.id,orderIds:[orderId],documentType:'33',invoiceNumber:number,invoiceDate:today,
+  supplierId:supplier.id,locationId:location.id,orderIds:[orderId],documentType:'33',invoiceNumber:number,invoiceDate,
   currency:'CLP',totals:{net,vat,total,freight:0,additionalTax:0},markReceived:true,receptionDate:today,aiModel:'qa-e2e-not-ai',aiConfidence:1,
   lines:[
     {productId:ordered.id,supplierProductId:relation.id,sourceDescription:ordered.name,packageQty:1,invoiceQuantity:1,packSize:physical,units:physical,totalUnits:physical,netLineTotal:1000,grossLineTotal:1190,grossUnitPrice:Math.round(1190/physical),receivedUnits:physical,rejectedUnits:0,extraAccepted:false,matchMethod:'qa-confirmed'},
@@ -60,6 +66,8 @@ const invoice=await call('/api/invoices',{method:'POST',json:{
 assert.ok(invoice.invoice?.id,'invoice saved');
 assert.ok(!invoice.receptionError,'invoice reception must not return a partial-save error: '+String(invoice.receptionError||''));
 assert.ok(invoice.reception?.id,'invoice-derived reception persisted');
+assert.equal(invoice.invoice.reportingDate,today,'reporting date follows completed receipt');
+assert.equal(invoice.invoice.dueDate,expectedDue,'invoice response reflects reception plus 15 days');
 assert.equal(Number(invoice.reception?.extraItemCount??invoice.extraReceivedCount),1,'extra product must be recorded independently from ordered items');
 const impact=(await call('/api/invoices/'+encodeURIComponent(invoice.invoice.id)+'/price-impact')).impact;
 assert.equal(impact.invoiceId,invoice.invoice.id,'price impact belongs to the saved invoice');
@@ -73,11 +81,13 @@ assert.equal(priceExtra.otherSupplier.supplierId,competitor.id,'same product is 
 assert.equal(priceExtra.otherSupplier.previousPrice,1190,'previous competing supplier unit price');
 assert.equal(priceExtra.otherSupplier.delta,-595,'cross supplier delta in CLP');
 assert.equal(priceExtra.otherSupplier.percent,-50,'cross supplier difference in percent');
-const ledger=await call('/api/finance/invoice-register?'+new URLSearchParams({supplierId:supplier.id,from:today,to:today,invoiceNumber:number}));
+const ledger=await call('/api/finance/invoice-register?'+new URLSearchParams({supplierId:supplier.id,from:invoiceDate,to:today,invoiceNumber:number}));
 assert.ok(ledger.invoices.some(item=>item.id===invoice.invoice.id),'invoice is present in finance register');
 assert.ok(ledger.invoices.every(item=>item.supplierId===supplier.id),'supplier filter isolates provider');
 assert.ok(ledger.invoices.every(item=>item.invoiceNumber.includes(number)),'invoice number filter');
-assert.ok(ledger.invoices.every(item=>item.invoiceDate===today),'date range filter');
+assert.ok(ledger.invoices.every(item=>item.invoiceDate===invoiceDate),'date range filter');
+assert.equal(ledger.invoices.find(item=>item.id===invoice.invoice.id)?.dueDate,expectedDue,'finance ledger reflects corrected due date');
+await call(termsPath,{method:'PUT',json:priorTerms});
 const detail=(await call('/api/orders/'+encodeURIComponent(orderId))).order;
 assert.ok(['received','reconciled'].includes(detail.status),'order records reception and may automatically reconcile a balanced invoice');
 assert.equal(Number(detail.items.find(x=>x.productId===ordered.id)?.quantityReceived),1,'invoice accepted physical units normalized to order units');
