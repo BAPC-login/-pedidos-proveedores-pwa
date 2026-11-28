@@ -82,6 +82,7 @@ async function openSupplierProfile(supplier,data){
   if(!supplier&&!canManage())return toast('Tu rol no puede crear proveedores','error');
   const existing=Boolean(supplier?.id),asset=existing?assetFor(data,supplier.id):{},terms=await readTerms(supplier),products=existing?linkedProducts(data,supplier.id):[];
   let pendingLogo=null,preview=asset.logoKey?await protectedAssetUrl(asset.logoKey):'',removeLogo=false;
+  let savedSupplierId=supplier?.id||'';
   openModal({eyebrow:'PROVEEDOR',title:existing?supplier.name:'Nuevo proveedor',subtitle:'Datos comerciales, abastecimiento, pago pactado, identidad visual y productos en un solo perfil.',size:'large',body:`<div class="supplier-profile-stack">
     <section class="supplier-profile-section"><h3>Datos generales</h3><p>Identificación y contacto del proveedor.</p><div class="form-grid">
       <label class="field full"><span>Nombre comercial</span><input name="name" value="${esc(supplier?.name||'')}" required></label><label class="field full"><span>Razón social</span><input name="legalName" value="${esc(supplier?.legalName||'')}"></label>
@@ -103,9 +104,9 @@ async function openSupplierProfile(supplier,data){
     <section class="supplier-profile-section"><h3>Productos vinculados</h3><p>${existing?`${products.length} producto${products.length===1?'':'s'} relacionado${products.length===1?'':'s'} con este proveedor.`:'Guarda el proveedor y luego vincula productos desde Catálogo.'}</p><div class="supplier-linked-products">${linkedProductRows(products)}</div></section>
   </div>`,submitLabel:canManage()?(existing?'Guardar proveedor':'Crear proveedor'):'Cerrar',hideSubmit:!canManage(),onSubmit:async form=>{
     const body={name:form.get('name'),legalName:form.get('legalName'),rut:form.get('rut'),contactName:form.get('contactName'),email:form.get('email'),phone:form.get('phone'),leadDays:Number(form.get('leadDays')||0),cutoffTime:form.get('cutoffTime'),minimumOrder:Number(form.get('minimumOrder')||0)};
-    let supplierId=supplier?.id||'';
-    if(existing)await api(`/api/suppliers/${encodeURIComponent(supplierId)}`,{method:'PATCH',json:body});
-    else{const created=await api('/api/suppliers',{method:'POST',json:body});supplierId=created.supplier?.id||created.id||'';if(!supplierId)throw new Error('No se pudo identificar el proveedor creado')}
+    let supplierId=savedSupplierId;
+    if(supplierId)await api(`/api/suppliers/${encodeURIComponent(supplierId)}`,{method:'PATCH',json:body});
+    else{const created=await api('/api/suppliers',{method:'POST',json:body});supplierId=created.supplier?.id||created.id||'';if(!supplierId)throw new Error('No se pudo identificar el proveedor creado');savedSupplierId=supplierId}
     await api(`/api/suppliers/${encodeURIComponent(supplierId)}/payment-terms`,{method:'PATCH',json:{type:form.get('paymentTermType'),days:Number(form.get('paymentTermDays')||0),day:Number(form.get('paymentDay')||1),anchor:form.get('paymentTermAnchor')}});
     if(pendingLogo||removeLogo){let logo={logoKey:removeLogo?'':asset.logoKey||'',logoName:removeLogo?'':asset.logoName||'',logoWidth:removeLogo?0:Number(asset.logoWidth||0),logoHeight:removeLogo?0:Number(asset.logoHeight||0),logoSize:Number(form.get('logoSize')||44)};if(pendingLogo){const uploaded=await uploadSupplierLogo(pendingLogo);logo={logoKey:uploaded.key,logoName:uploaded.name,logoWidth:uploaded.width,logoHeight:uploaded.height,logoSize:Number(form.get('logoSize')||44)}}await api(`/api/suppliers/${encodeURIComponent(supplierId)}/identity`,{method:'PATCH',json:logo})}
     toast(existing?'Proveedor actualizado':'Proveedor creado');await renderSuppliersWorkspaceV94();
