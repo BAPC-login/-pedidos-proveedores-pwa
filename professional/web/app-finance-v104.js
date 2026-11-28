@@ -75,7 +75,7 @@ export async function renderFinanceInvoicesV104(openLegacy){
   $('#v104Supplier').innerHTML=option('','Todos los proveedores')+supplierData.map(s=>option(s.id,s.name)).join('');
   function bindRowActions(items){
     const map=new Map(items.map(i=>[String(i.id),i]));
-    $('[data-v105-invoice-context]').forEach(button=>button.onclick=()=>{const item=map.get(button.dataset.v105InvoiceContext);if(item)editProcurementContext('invoice',item.id,'Factura '+item.invoiceNumber,load).catch(error=>toast(error.message,'error'))});
+    $$('[data-v105-invoice-context]').forEach(button=>button.onclick=()=>{const item=map.get(button.dataset.v105InvoiceContext);if(item)editProcurementContext('invoice',item.id,'Factura '+item.invoiceNumber,load).catch(error=>toast(error.message,'error'))});
     $$('[data-v104-prices]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await openInvoicePriceImpactV104(button.dataset.v104Prices)}catch(error){toast(error.message,'error')}finally{if(button.isConnected)button.disabled=false}});
     $$('[data-v104-file]').forEach(button=>button.onclick=async()=>{const item=map.get(button.dataset.v104File);if(!item?.pdfKey)return;button.disabled=true;try{await previewDocument(item.pdfKey,item.pdfName||('factura-'+item.invoiceNumber+'.pdf'))}catch(error){toast(error.message,'error')}finally{if(button.isConnected)button.disabled=false}});
   }
