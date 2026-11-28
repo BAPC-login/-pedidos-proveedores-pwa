@@ -123,10 +123,10 @@ function bindUnifiedInvoiceReception(order,lines){
   const register=$('[name=markReceived]');
   function syncReceiptState(){
     const enabled=Boolean(register?.checked);
-    $('[data-invoice-line] [name=accepted],[data-invoice-line] [name=rejected]').forEach(input=>input.disabled=!enabled);
+    $$('[data-invoice-line] [name=accepted],[data-invoice-line] [name=rejected]').forEach(input=>input.disabled=!enabled);
   }
   register?.addEventListener('change',syncReceiptState);syncReceiptState();
-  $('[data-invoice-line]').forEach((row,index)=>{
+  $$('[data-invoice-line]').forEach((row,index)=>{
     const toggle=row.querySelector('[data-v100-invoice-toggle]'),panel=row.querySelector('.v100-invoice-extra');
     toggle?.addEventListener('click',()=>{const open=toggle.getAttribute('aria-expanded')==='true';toggle.setAttribute('aria-expanded',String(!open));panel.hidden=open;});
     const createToggle=row.querySelector('[data-v100-create-toggle]'),createPanel=row.querySelector('.v100-new-product');
@@ -156,7 +156,7 @@ function bindUnifiedInvoiceReception(order,lines){
         if(!productId)throw new Error('No se pudo confirmar la creación del producto');
         await api('/api/products/'+encodeURIComponent(productId)+'/suppliers',{method:'POST',json:{supplierId:order.supplierId,supplierProductName:productName,orderUnit:unit,unitsPerOrderUnit:pack,quantityMultiple:1}});
         const data=await api('/api/products',{fresh:true,timeout:20000});state.cache.products=data.products||[];
-        $('[data-invoice-line] [name=productId]').forEach(other=>{
+        $$('[data-invoice-line] [name=productId]').forEach(other=>{
           const chosen=other===select?productId:other.value;
           other.innerHTML=productOptions(order,chosen);other.value=chosen;
           other.dispatchEvent(new Event('change',{bubbles:false}));
@@ -187,7 +187,7 @@ async function openReview(analysis,item,{manual=false}={}){
   const invoice=analysis.invoice||{},source=Array.isArray(invoice.lines)?invoice.lines:Array.isArray(invoice.items)?invoice.items:[],lines=manual?manualLines(analysis,queue.order,item.kind):reconcileLines(source,queue.order,item.kind),position=queue.index,total=queue.items.length;
   if(!lines.length){showQueueError(Object.assign(new Error('La IA no encontró líneas verificables en este archivo. Reintenta la lectura o usa el ingreso manual.'),{code:'invoice_lines_not_detected'}),item,analysis);return}
   openModal({eyebrow:`DOCUMENTO ${position+1} DE ${total}`,title:`Revisar ${kindLabel(item.kind).toLowerCase()}`,subtitle:manual?'Ingreso manual: confirma únicamente los datos visibles en el documento.':'Confirma este documento de manera independiente antes de continuar con el siguiente.',size:'large',closeOnSuccess:false,body:reviewBody(analysis,lines,queue.order,item,position,total,manual),submitLabel:item.kind==='free'?'Guardar documento sin cargo':'Guardar factura y continuar',onSubmit:async form=>{
-    const rejected=new Set(),rows=$('[data-invoice-line]'),shouldReceive=Boolean(form.get('markReceived'))&&canRegisterInvoiceReception(queue.order);
+    const rejected=new Set(),rows=$$('[data-invoice-line]'),shouldReceive=Boolean(form.get('markReceived'))&&canRegisterInvoiceReception(queue.order);
     const reviewed=rows.map((row,index)=>{
       const original=lines[index],select=row.querySelector('[name=productId]'),productId=select.value,
         option=select.selectedOptions?.[0],ordered=(queue.order.items||[]).find(item=>String(item.productId)===String(productId)),
