@@ -145,10 +145,10 @@ export async function renderOrdersHistoryV32(mode='orders'){
     const primeOrderShare=order=>{if(!order||order.status==='draft')return;prepareOrderShare(order).then(()=>{const button=$(`[data-v32-order-share="${CSS.escape(String(order.id))}"]`);if(button){button.disabled=false;button.dataset.shareReady='1'}}).catch(error=>console.warn('order_share_prepare_failed',order.id,error))};
     const bindCards=()=>{
       shareObserver?.disconnect();shareObserver=null;const cards=$$('[data-v32-order-card]');if(cards.length){if('IntersectionObserver'in window){shareObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;shareObserver?.unobserve(entry.target);primeOrderShare(orders.find(item=>item.id===entry.target.dataset.v32OrderCard))}},{rootMargin:'700px 0px'});cards.forEach(node=>shareObserver.observe(node))}else cards.slice(0,8).forEach(node=>primeOrderShare(orders.find(item=>item.id===node.dataset.v32OrderCard)))}
-      $('[data-v32-order-share]').forEach(button=>button.onclick=()=>shareOrder(orders.find(item=>item.id===button.dataset.v32OrderShare)));
-      $('[data-v32-order-share]').filter(button=>orders.find(item=>item.id===button.dataset.v32OrderShare)?.status==='draft').forEach(button=>button.disabled=true);
+      $$('[data-v32-order-share]').forEach(button=>button.onclick=()=>shareOrder(orders.find(item=>item.id===button.dataset.v32OrderShare)));
+      $$('[data-v32-order-share]').filter(button=>orders.find(item=>item.id===button.dataset.v32OrderShare)?.status==='draft').forEach(button=>button.disabled=true);
       $$('[data-v32-order-preview]').forEach(button=>button.onclick=()=>previewOrder(orders.find(item=>item.id===button.dataset.v32OrderPreview)).catch(error=>toast(error.message,'error')));
-      $('[data-v32-order-primary]').forEach(button=>button.onclick=async()=>{
+      $$('[data-v32-order-primary]').forEach(button=>button.onclick=async()=>{
         const order=orders.find(item=>item.id===button.dataset.v32OrderPrimary);
         if(!order)return;
         try{
