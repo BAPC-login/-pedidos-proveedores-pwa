@@ -22,11 +22,20 @@ assert.equal(me.organization?.name,'Nuvasto QA','must never create test data in 
 const [locations,centers,products,suppliers]=await Promise.all([call('/api/locations'),call('/api/cost-centers'),call('/api/products'),call('/api/suppliers?active=all')]);
 const location=locations.locations.find(x=>x.name==='Laboratorio');
 const center=centers.costCenters.find(x=>x.locationId===location?.id&&x.name==='E2E');
-const supplier=suppliers.suppliers.find(x=>x.name==='Proveedor E2E');
+const seededSupplier=suppliers.suppliers.find(x=>x.name==='Proveedor E2E');
 const ordered=products.products.find(x=>x.name==='Producto E2E');
-const relation=ordered?.suppliers.find(x=>x.supplierId===supplier?.id);
-assert.ok(location?.id&&center?.id&&supplier?.id&&relation?.id,'DEV QA seed must have synthetic sample products');
-const suffix=Date.now().toString(36),today=new Date().toISOString().slice(0,10);
+const seededRelation=ordered?.suppliers.find(x=>x.supplierId===seededSupplier?.id);
+assert.ok(location?.id&&center?.id&&seededSupplier?.id&&seededRelation?.id,'DEV QA seed must have synthetic sample products');
+const suffix=Date.now().toString(36),today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago'}).format(new Date());
+const dateOffset=offset=>{const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)};
+const invoiceDate=dateOffset(-1),expectedDue=dateOffset(15);
+// Unique supplier isolates payment-term changes from existing QA invoice history.
+const supplier=(await call('/api/suppliers',{method:'POST',json:{name:'Proveedor QA Recepción '+suffix,legalName:'QA Recepción',paymentTerms:'Crédito a 15 días'}})).supplier;
+assert.ok(supplier?.id,'dedicated payment term supplier created');
+await call('/api/suppliers/'+encodeURIComponent(supplier.id)+'/payment-terms',{method:'PUT',json:{type:'days',days:15,anchor:'reception'}});
+await call('/api/products/'+encodeURIComponent(ordered.id)+'/suppliers',{method:'POST',json:{supplierId:supplier.id,supplierProductName:ordered.name,orderUnit:seededRelation.orderUnit||'UNIDAD',unitsPerOrderUnit:Number(seededRelation.unitsPerOrderUnit||1),quantityMultiple:1}});
+const relation=(await call('/api/products?'+new URLSearchParams({supplierId:supplier.id}))).products.find(x=>x.id===ordered.id)?.suppliers.find(x=>x.supplierId===supplier.id);
+assert.ok(relation?.id,'dedicated supplier relation created');
 const newName='Unrequested Invoice Item QA '+suffix;
 const created=(await call('/api/products',{method:'POST',json:{name:newName,baseUnit:'unidad',brand:'Nuvasto QA',contentValue:1,contentUnit:'un',costCenterIds:[center.id]}})).product;
 assert.ok(created?.id,'create missing invoice product');
@@ -39,7 +48,7 @@ const competitor=(await call('/api/suppliers',{method:'POST',json:{name:'Proveed
 assert.ok(competitor?.id,'QA competing supplier created');
 await call('/api/products/'+encodeURIComponent(created.id)+'/suppliers',{method:'POST',json:{supplierId:competitor.id,supplierProductName:newName,orderUnit:'UNIDAD',unitsPerOrderUnit:1,quantityMultiple:1}});
 const benchmark=await call('/api/invoices',{method:'POST',json:{supplierId:competitor.id,locationId:location.id,orderIds:[],documentType:'33',
-  invoiceNumber:'QA-BASE-'+suffix,invoiceDate:today,currency:'CLP',totals:{net:1000,vat:190,total:1190},markReceived:false,
+  invoiceNumber:'QA-BASE-'+suffix,invoiceDate:dateOffset(-2),currency:'CLP',totals:{net:1000,vat:190,total:1190},markReceived:false,
   aiModel:'qa-price-history',aiConfidence:1,lines:[{productId:created.id,sourceDescription:newName,packageQty:1,invoiceQuantity:1,packSize:1,units:1,totalUnits:1,netLineTotal:1000,grossLineTotal:1190,grossUnitPrice:1190,matchMethod:'qa-history'}]}}); 
 assert.ok(benchmark.invoice?.id,'baseline from another supplier recorded');
 const idempotency='qa-unified-'+suffix;
@@ -48,12 +57,6 @@ const batch=createdBatch.batch||createdBatch;
 const orderId=batch.orders?.[0]?.id;
 assert.ok(orderId&&batch.batchId,'created QA order');
 await call('/api/order-batches/'+encodeURIComponent(batch.batchId)+'/emit',{method:'POST',json:{}});
-// Different invoice and receipt dates prove reception-anchored payment terms.
-const dateOffset=offset=>{const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)};
-const invoiceDate=dateOffset(-1),expectedDue=dateOffset(15);
-const termsPath='/api/suppliers/'+encodeURIComponent(supplier.id)+'/payment-terms';
-const priorTerms=(await call(termsPath)).paymentTerms;
-await call(termsPath,{method:'PUT',json:{type:'days',days:15,anchor:'reception'}});
 const physical=Math.max(.001,Number(relation.unitsPerOrderUnit||1)),number='QA-UNIFIED-'+suffix,net=2000,vat=380,total=2380;
 const invoice=await call('/api/invoices',{method:'POST',json:{
   supplierId:supplier.id,locationId:location.id,orderIds:[orderId],documentType:'33',invoiceNumber:number,invoiceDate,
@@ -87,7 +90,7 @@ assert.ok(ledger.invoices.every(item=>item.supplierId===supplier.id),'supplier f
 assert.ok(ledger.invoices.every(item=>item.invoiceNumber.includes(number)),'invoice number filter');
 assert.ok(ledger.invoices.every(item=>item.invoiceDate===invoiceDate),'date range filter');
 assert.equal(ledger.invoices.find(item=>item.id===invoice.invoice.id)?.dueDate,expectedDue,'finance ledger reflects corrected due date');
-await call(termsPath,{method:'PUT',json:priorTerms});
+
 const detail=(await call('/api/orders/'+encodeURIComponent(orderId))).order;
 assert.ok(['received','reconciled'].includes(detail.status),'order records reception and may automatically reconcile a balanced invoice');
 assert.equal(Number(detail.items.find(x=>x.productId===ordered.id)?.quantityReceived),1,'invoice accepted physical units normalized to order units');
@@ -112,13 +115,13 @@ const updatedInvoiceContext=(await call(invoiceContextPath,{method:'PUT',json:{n
 assert.equal(updatedInvoiceContext.note,eventNote);
 const history=await call('/api/orders/advanced?'+new URLSearchParams({view:'history',q:eventNote}));
 assert.ok(history.orders.some(item=>item.id===orderId&&item.contextNote===eventNote),'archived order is searchable by current internal context');
-const search=await call('/api/finance/invoice-register?'+new URLSearchParams({q:eventNote,supplierId:supplier.id,from:today,to:today}));
+const search=await call('/api/finance/invoice-register?'+new URLSearchParams({q:eventNote,supplierId:supplier.id,from:invoiceDate,to:today}));
 assert.ok(search.invoices.some(item=>item.id===invoice.invoice.id&&item.contextNote===eventNote),'invoice is searchable by current internal context');
 const invoiceSearch=await call('/api/finance/invoice-register?'+new URLSearchParams({q:number,supplierId:supplier.id}));
 assert.ok(invoiceSearch.invoices.some(item=>item.id===invoice.invoice.id),'general invoice search supports invoice number');
 const unchanged=(await call('/api/invoices/'+encodeURIComponent(invoice.invoice.id)+'/price-impact')).impact;
 assert.equal(unchanged.lines.find(line=>line.productId===created.id)?.currentPrice,595,'internal context never modifies historical prices');
-const stats=(await call('/api/dashboard/analytics-v40?'+new URLSearchParams({from:today,to:today,locationId:location.id,supplierId:supplier.id,costCenterId:center.id}))).analytics;
+const stats=(await call('/api/dashboard/analytics-v40?'+new URLSearchParams({from:invoiceDate,to:today,locationId:location.id,supplierId:supplier.id,costCenterId:center.id}))).analytics;
 assert.ok(stats.productOrderRank.some(item=>item.id===ordered.id&&item.orderCount>=1),'issued product is ranked');
 assert.ok(stats.categoryOrderRank.length>0,'category frequency includes uncategorized products if applicable');
 assert.ok(stats.topSuppliers.some(item=>item.id===supplier.id&&item.spend>=total),'actual invoice contributes to supplier spend');
