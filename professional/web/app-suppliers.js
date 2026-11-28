@@ -134,8 +134,8 @@ async function openSupplierCostPolicy(supplier){
     }});
 }
 function bindCards(data){
-  $('[data-supplier-cost]').forEach(button=>button.onclick=()=>openSupplierCostPolicy(data.suppliers.find(item=>String(item.id)===String(button.dataset.supplierCost))).catch(error=>toast(error.message,'error')));
-  $('[data-supplier-profile]').forEach(button=>button.onclick=()=>openSupplierProfile(data.suppliers.find(item=>String(item.id)===String(button.dataset.supplierProfile)),data).catch(error=>toast(error.message,'error')));
+  $$('[data-supplier-cost]').forEach(button=>button.onclick=()=>openSupplierCostPolicy(data.suppliers.find(item=>String(item.id)===String(button.dataset.supplierCost))).catch(error=>toast(error.message,'error')));
+  $$('[data-supplier-profile]').forEach(button=>button.onclick=()=>openSupplierProfile(data.suppliers.find(item=>String(item.id)===String(button.dataset.supplierProfile)),data).catch(error=>toast(error.message,'error')));
   $$('[data-supplier-delete-v94]').forEach(button=>button.onclick=async()=>{const supplier=data.suppliers.find(item=>String(item.id)===String(button.dataset.supplierDeleteV94));if(!supplier||!confirm(`¿Enviar “${supplier.name}” a la papelera?`))return;try{await api(`/api/suppliers/${encodeURIComponent(supplier.id)}`,{method:'DELETE'});toast('Proveedor enviado a la papelera');await renderSuppliersWorkspaceV94()}catch(error){toast(error.message,'error')}});
   hydrateProtectedImages($('#supplierV94Grid')||document).catch(()=>{});
 }
