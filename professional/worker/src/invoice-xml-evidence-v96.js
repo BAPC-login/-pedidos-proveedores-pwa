@@ -46,6 +46,9 @@ export function verifyPhotoAgainstDte(analysis,dte){
 }
 
 const xmlNode=root=>first(root?.NuvastoInvoiceEvidence);
+// Decode only the five predefined entities emitted by our serializer, once.
+// Keep parser entity expansion disabled and reject DTDs/entity declarations above.
+const xmlText=value=>s(value).replace(/&(amp|lt|gt|quot|apos);/g,(_,key)=>({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"}[key]));
 const xmlNumber=value=>{
   if(value===undefined||value===null||String(value).trim()==='')return 0;
   const n=Number(String(value).trim().replace(',','.'));
@@ -64,19 +67,19 @@ export function parseInternalInvoiceXml(xml){
   const fields=['invoiceQuantity','packSize','totalUnits','netLineTotal','grossLineTotal','finalLineTotal','finalUnitPrice','sourcePrintedFinalUnitPrice','printedFinalUnitPrice','readConfidence','allocatedFreight','allocatedOtherCharges','allocatedVat','allocatedAdditionalTax'];
   const lines=items.map((row,index)=>{
     if(Number(row['@_number'])!==index+1)throw new Error('XML interno contiene numeración de líneas inválida');
-    const line={code:s(row.code),sourceDescription:s(row.sourceDescription),description:s(row.description),priceSource:s(row.priceSource),taxAllocationMethod:s(row.taxAllocationMethod)};
+    const line={code:xmlText(row.code),sourceDescription:xmlText(row.sourceDescription),description:xmlText(row.description),priceSource:xmlText(row.priceSource),taxAllocationMethod:xmlText(row.taxAllocationMethod)};
     for(const k of fields)line[k]=xmlNumber(row[k]);
     return line;
   });
   const logisticsKeys=['freightBasis','otherBasis','freightIncludedInNet','evidenceHeader','evidenceText','confidence','reviewStatus','recommendation'];
   const logisticsEvidence={};
-  for(const k of logisticsKeys)logisticsEvidence[k]=k==='confidence'?xmlNumber(node.LogisticsEvidence?.[k]):s(node.LogisticsEvidence?.[k]);
+  for(const k of logisticsKeys)logisticsEvidence[k]=k==='confidence'?xmlNumber(node.LogisticsEvidence?.[k]):xmlText(node.LogisticsEvidence?.[k]);
   return {origin:'photo-derived',authenticatedDTE:false,version:2,
-    invoice:{supplierName:s(node.supplierName),supplierRut:s(node.supplierRut),invoiceNumber:s(node.invoiceNumber),
-      invoiceDate:s(node.invoiceDate),currency:s(node.currency),documentType:s(node.documentType),
-      documentTypeCode:s(node.documentTypeCode),totals,lines,logisticsEvidence},
-    pricingAudit:{verified:s(node.PricingAudit?.verified)==='true',balanced:s(node.PricingAudit?.balanced)==='true',
-      method:s(node.PricingAudit?.method),checksumDelta:Number(node.PricingAudit?.checksumDelta)||0}};
+    invoice:{supplierName:xmlText(node.supplierName),supplierRut:xmlText(node.supplierRut),invoiceNumber:xmlText(node.invoiceNumber),
+      invoiceDate:xmlText(node.invoiceDate),currency:xmlText(node.currency),documentType:xmlText(node.documentType),
+      documentTypeCode:xmlText(node.documentTypeCode),totals,lines,logisticsEvidence},
+    pricingAudit:{verified:xmlText(node.PricingAudit?.verified)==='true',balanced:xmlText(node.PricingAudit?.balanced)==='true',
+      method:xmlText(node.PricingAudit?.method),checksumDelta:Number(node.PricingAudit?.checksumDelta)||0}};
 }
 export function validateInternalInvoiceXml(xml,analysis){
   const parsed=parseInternalInvoiceXml(xml),original=analysis?.invoice||{},lines=original.lines||original.items||[];
