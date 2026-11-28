@@ -130,6 +130,7 @@ export default{async fetch(request,env,ctx){const url=new URL(request.url),metho
       const actor=await auth(request,env),body=await request.clone().json().catch(()=>({})),invoice=await createInvoiceV41(request,env,actor),orderIds=(body.orderIds||[]).map(String).filter(Boolean);let reception=null,receptionError='',paymentResult=null;
       if(body.payment){paymentResult=await createPaymentDocumentFromInvoiceCanonical(env,actor,invoice.id,body.payment,request)}
       if(body.markReceived&&orderIds.length===1){try{reception=await quickReceiveFromInvoice(request,env,actor,orderIds[0],body,ctx,invoice.id)}catch(error){receptionError=String(error?.message||error)}}
+      if(reception?.id){const refreshed=await env.DB.prepare('SELECT due_date,reporting_date FROM invoices WHERE org_id=? AND id=?').bind(actor.orgId,invoice.id).first();if(refreshed){invoice.dueDate=refreshed.due_date;invoice.reportingDate=refreshed.reporting_date}}
       const validation=[];for(const orderId of orderIds)validation.push({orderId,...await autoReconcileOrder(env,actor,orderId)});
       return decorate(ok({invoice,payment:paymentResult,reception,receptionError,extraReceivedCount:Number(reception?.extraItemCount||0),receptionSource:reception?.id?'invoice':null,validation},request,env),request,env)
     }
