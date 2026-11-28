@@ -2,6 +2,7 @@ import {HttpError,ROLES,assertMinimumRole,nowIso,number,optionalText,readJson,uu
 import {writeAudit} from '../auth.js';
 import {archiveOrderPdf} from '../storage.js';
 import {getOrder} from './orders.js';
+import {refreshReceiptPaymentSchedulesV41} from './operations-v41.js';
 
 const rows=result=>result?.results||[];
 const locationAllowed=(actor,locationId)=>actor.locationScope?.includes?.('*')||actor.locationScope?.includes?.(locationId);
@@ -35,7 +36,7 @@ export async function createReceptionV13(request,env,actor,orderId){
   const nextStatus=items.length?(complete?'received':'partially_received'):order.status;
   if(nextStatus!==order.status)statements.push(env.DB.prepare('UPDATE orders SET status=?,updated_at=? WHERE id=? AND org_id=?').bind(nextStatus,timestamp,orderId,actor.orgId));
   statements.push(env.DB.prepare('INSERT INTO order_events(id,org_id,order_id,actor_user_id,from_status,to_status,reason,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(uuid(),actor.orgId,orderId,actor.userId,order.status,nextStatus,extraItems.length?(items.length?'Recepción registrada con productos extra aceptados':'Recepción de productos extra aceptados'): 'Recepción registrada',timestamp));
-  await env.DB.batch(statements);await writeAudit(env,actor,request,'reception.create','reception',receptionId,{orderId,status:nextStatus,orderedItemCount:items.length,extraItemCount:extraItems.length});
+  await env.DB.batch(statements);await refreshReceiptPaymentSchedulesV41(env,actor,orderId);await writeAudit(env,actor,request,'reception.create','reception',receptionId,{orderId,status:nextStatus,orderedItemCount:items.length,extraItemCount:extraItems.length});
   const received=await getOrder(env,actor,orderId),pdfDocument=await archiveOrderPdf(env,actor,received);
   return{id:receptionId,orderId,status:'completed',orderStatus:nextStatus,extraItemCount:extraItems.length,pdfDocument};
 }
