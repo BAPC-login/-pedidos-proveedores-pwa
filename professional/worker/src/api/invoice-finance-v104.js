@@ -13,13 +13,14 @@ function scope(actor){
   return{where:'EXISTS (SELECT 1 FROM invoice_location_links sc WHERE sc.invoice_id=i.id AND sc.org_id=i.org_id AND sc.location_id IN ('+ids.map(()=>'?').join(',')+'))',params:ids};
 }
 export async function listFinanceInvoicesV104(env,actor,url){
-  const qp=url.searchParams,supplierId=String(qp.get('supplierId')||''),from=checkDate(qp.get('from')||''),to=checkDate(qp.get('to')||''),invoiceNumber=String(qp.get('invoiceNumber')||'').trim().slice(0,80);
+  const qp=url.searchParams,supplierId=String(qp.get('supplierId')||''),from=checkDate(qp.get('from')||''),to=checkDate(qp.get('to')||''),invoiceNumber=String(qp.get('invoiceNumber')||'').trim().slice(0,80),q=String(qp.get('q')||'').trim().slice(0,160);
+  const contextSql="(SELECT pn.note FROM procurement_context_notes pn WHERE pn.org_id=i.org_id AND pn.entity_kind='invoice' AND pn.entity_id=i.id ORDER BY pn.version_id DESC LIMIT 1)";
   if(from&&to&&from>to)throw new HttpError(400,'Rango de fechas invertido','invalid_date_range');
   const page=Math.min(10000,Math.max(1,Math.floor(Number(qp.get('page')||1))||1)),limit=50,sc=scope(actor);
-  const where="i.org_id=? AND "+sc.where+" AND (?='' OR i.supplier_id=?) AND (?='' OR date(i.invoice_date)>=date(?)) AND (?='' OR date(i.invoice_date)<=date(?)) AND (?='' OR i.invoice_number LIKE '%'||?||'%')";
-  const args=[actor.orgId,...sc.params,supplierId,supplierId,from,from,to,to,invoiceNumber,invoiceNumber];
+  const where="i.org_id=? AND "+sc.where+" AND (?='' OR i.supplier_id=?) AND (?='' OR date(i.invoice_date)>=date(?)) AND (?='' OR date(i.invoice_date)<=date(?)) AND (?='' OR i.invoice_number LIKE '%'||?||'%') AND (?='' OR i.invoice_number LIKE '%'||?||'%' COLLATE NOCASE OR EXISTS(SELECT 1 FROM suppliers sf WHERE sf.org_id=i.org_id AND sf.id=i.supplier_id AND sf.name LIKE '%'||?||'%' COLLATE NOCASE) OR EXISTS(SELECT 1 FROM invoice_order_links io JOIN orders oo ON oo.id=io.order_id AND oo.org_id=io.org_id WHERE io.org_id=i.org_id AND io.invoice_id=i.id AND oo.folio LIKE '%'||?||'%' COLLATE NOCASE) OR "+contextSql+" LIKE '%'||?||'%' COLLATE NOCASE)";
+  const args=[actor.orgId,...sc.params,supplierId,supplierId,from,from,to,to,invoiceNumber,invoiceNumber,q,q,q,q,q];
   const count=await env.DB.prepare('SELECT COUNT(*) total,COALESCE(SUM(i.gross_total),0) gross FROM invoices i WHERE '+where).bind(...args).first();
-  const query="SELECT i.id,i.supplier_id,i.invoice_number,i.document_type,i.invoice_date,i.gross_total,i.status,i.validation_status,i.payment_status,i.created_at, s.name supplier_name, f.storage_key pdf_key,f.file_name pdf_name, "+
+  const query="SELECT i.id,i.supplier_id,i.invoice_number,i.document_type,i.invoice_date,i.gross_total,i.status,i.validation_status,i.payment_status,i.created_at, s.name supplier_name, f.storage_key pdf_key,f.file_name pdf_name, "+contextSql+" context_note, "+
     "(SELECT GROUP_CONCAT(DISTINCT l.name) FROM invoice_location_links il JOIN locations l ON l.id=il.location_id AND l.org_id=il.org_id WHERE il.invoice_id=i.id AND il.org_id=i.org_id) location_names, "+
     "(SELECT GROUP_CONCAT(DISTINCT o.folio) FROM invoice_order_links iol JOIN orders o ON o.id=iol.order_id AND o.org_id=iol.org_id WHERE iol.invoice_id=i.id AND iol.org_id=i.org_id) order_folios, "+
     "(SELECT ps.due_date FROM payment_schedules ps WHERE ps.invoice_id=i.id AND ps.org_id=i.org_id ORDER BY ps.created_at DESC LIMIT 1) due_date, "+
@@ -35,7 +36,7 @@ export async function listFinanceInvoicesV104(env,actor,url){
       i.due_date&&i.due_date<today?'overdue':scheduled==='scheduled'?'scheduled':'pending';
     return{id:i.id,supplierId:i.supplier_id,supplierName:i.supplier_name,invoiceNumber:i.invoice_number,documentType:i.document_type,
       invoiceDate:i.invoice_date,grossTotal:num(i.gross_total),status:i.status,validationStatus:i.validation_status||'',paymentStatus,
-      dueDate:i.due_date||'',pdfKey:i.pdf_key||'',pdfName:i.pdf_name||'',locations:i.location_names||'',orderFolios:i.order_folios||'',
+      dueDate:i.due_date||'',pdfKey:i.pdf_key||'',pdfName:i.pdf_name||'',locations:i.location_names||'',orderFolios:i.order_folios||'',contextNote:i.context_note||'',
       lineCount:num(i.line_count),createdAt:i.created_at};
   });
   return{invoices,page,limit,total:num(count?.total),grossTotal:num(count?.gross),hasMore:page*limit<num(count?.total)};
