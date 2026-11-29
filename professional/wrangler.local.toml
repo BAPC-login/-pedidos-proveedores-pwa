@@ -1,0 +1,23 @@
+# Local only: no account ID, real database ID, routes, or cron.
+name = "nuvasto-pedidos-local-only"
+main = "worker/src/local-entry.js"
+compatibility_date = "2026-07-21"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+workers_dev = false
+
+[assets]
+directory = "./web"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nuvasto-local-only"
+database_id = "00000000-0000-4000-8000-000000000109"
+remote = false
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "nuvasto-local-only-files"
+remote = false
