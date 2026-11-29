@@ -47,7 +47,7 @@ export async function getInvoicePriceImpactV104(env,actor,id){
   actor=await financeActor(env,actor,{organizationWide:true});
   const i=await env.DB.prepare("SELECT i.id,i.org_id,i.supplier_id,i.invoice_number,i.invoice_date,i.created_at,i.gross_total,s.name supplier_name FROM invoices i JOIN suppliers s ON s.id=i.supplier_id AND s.org_id=i.org_id WHERE i.id=? AND i.org_id=?").bind(id,actor.orgId).first();
   if(!i)throw new HttpError(404,'Factura no encontrada','not_found');
-  const sc=scope(actor);
+  const sc=invoiceVisibility(actor);
   if(!await env.DB.prepare('SELECT 1 ok FROM invoices i WHERE i.id=? AND i.org_id=? AND '+sc.where).bind(id,actor.orgId,...sc.params).first())throw new HttpError(403,'Sin acceso a esta factura','forbidden');
   const lines=rows(await env.DB.prepare("SELECT il.id,il.product_id,il.source_description,il.gross_unit_price,il.total_units,p.name product_name FROM invoice_lines il LEFT JOIN products p ON p.id=il.product_id AND p.org_id=? WHERE il.invoice_id=? ORDER BY il.created_at,il.id").bind(actor.orgId,id).all());
   const results=[];
