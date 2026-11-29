@@ -1,6 +1,7 @@
 import {$,$$,esc,state,api,money} from './app-core.js';
 import {bindDynamic} from './app-actions.js';
 import {openModal} from './app-modal.js';
+import {openRoute} from './app-router.js';
 import {registerRouteRenderer} from './app-router-v14.js';
 
 let metaCache=null,metaIdentity='',loadGeneration=0;
@@ -61,7 +62,8 @@ function renderData(analytics,finance){
   ];
   const ranking=(group,limit)=>'<div class="v82-bars">'+(group.items.slice(0,limit).map((item,index)=>'<div style="display:flex;gap:8px;justify-content:space-between;align-items:flex-start"><span style="overflow-wrap:anywhere;min-width:0">'+(index+1)+'. '+esc(item[group.label]||'Sin nombre')+'</span><strong style="white-space:nowrap">'+esc(group.format(Number(item[group.value]||0)))+'</strong></div>').join('')||'<div class="v82-note">Sin datos para estos filtros.</div>')+'</div>';
   const groupPanels=groups.map((g,index)=>panel(g.title,g.detail,ranking(g,3)+'<button type="button" class="btn" style="margin-top:12px;width:100%" data-v105-rank="'+index+'">Ver detalle</button>')).join('');
-  target.innerHTML=`${renderSummary(analytics,finance)}<section class="v82-panels">${panel('Estadística descriptiva de facturas','Facturas con importe positivo en el período.', '<section class="v82-kpis">'+metrics.map(([label,value])=>kpi(label,value,'')).join('')+'</section>',true)}${panel('Evolución de compras','Compra facturada por mes.',lineChart(analytics.monthly),true)}${panel('Flujo financiero','Transferencias realizadas frente a cargos con vencimiento.',cashFlow(finance),true)}${panel('Estado operacional','Pedidos según etapa del flujo.',statusGrid(analytics.statusBreakdown))}${groupPanels}</section>`;
+  target.innerHTML=`${renderSummary(analytics,finance)}<section class="v82-panel"><h3>Acciones operacionales</h3><div class="v82-filter-actions"><button type="button" class="btn" data-v111-open="receiving">Recibir pedidos</button><button type="button" class="btn" data-v111-open="history">Buscar historial</button><button type="button" class="btn" data-v111-open="catalog">Buscar productos</button>${state.me?.features?.purchaseContexts?'<button type="button" class="btn" data-v111-open="events">Eventos y presupuestos</button>':''}</div></section><section class="v82-panels">${panel('Estadística descriptiva de facturas','Facturas con importe positivo en el período.', '<section class="v82-kpis">'+metrics.map(([label,value])=>kpi(label,value,'')).join('')+'</section>',true)}${panel('Evolución de compras','Compra facturada por mes.',lineChart(analytics.monthly),true)}${panel('Flujo financiero','Transferencias realizadas frente a cargos con vencimiento.',cashFlow(finance),true)}${panel('Estado operacional','Pedidos según etapa del flujo.',statusGrid(analytics.statusBreakdown))}${groupPanels}</section>`;
+  target.querySelectorAll('[data-v111-open]').forEach(button=>button.onclick=()=>openRoute(button.dataset.v111Open));
   target.querySelectorAll('[data-v105-rank]').forEach(button=>button.onclick=()=>{const g=groups[Number(button.dataset.v105Rank)];if(g)openModal({eyebrow:'ESTADÍSTICAS',title:g.title,subtitle:g.detail,size:'large',hideSubmit:true,body:ranking(g,g.items.length)})});
 }
 function params(){const form=$('#v82DashboardFilters'),query=new URLSearchParams();if(!form)return query;new FormData(form).forEach((value,key)=>{if(value)query.set(key,String(value))});return query}
