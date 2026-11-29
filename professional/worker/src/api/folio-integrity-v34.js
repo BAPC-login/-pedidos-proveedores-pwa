@@ -2,7 +2,8 @@ import {HttpError,nowIso,uuid} from '../core.js';
 
 const rows=result=>result?.results||[];
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let integrityPromise=null;
+// Cache only completed, plain-data results; never share request-owned pending I/O.
+const completedByBinding=new WeakMap();
 
 async function runBatches(env,statements,size=70){for(let index=0;index<statements.length;index+=size)await env.DB.batch(statements.slice(index,index+size))}
 async function ensureLockTable(env){
@@ -215,9 +216,10 @@ async function runIntegrity(env){
 
 export async function ensureFolioIntegrityV34(env,{force=false}={}){
   if(force)return runIntegrity(env);
-  if(integrityPromise)return integrityPromise;
-  integrityPromise=runIntegrity(env).catch(error=>{integrityPromise=null;throw error});
-  return integrityPromise;
+  if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);
+  const completed=await runIntegrity(env);
+  completedByBinding.set(env.DB,completed);
+  return completed;
 }
 
 export async function folioIntegrityStatusV34(env){

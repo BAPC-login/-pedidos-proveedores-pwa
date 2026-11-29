@@ -15,7 +15,8 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
   try{
     const context=await browser.newContext(options);
     const page=await context.newPage();
-    const faults=[];
+    const faults=[],apiFaults=[];
+    page.on('response',async response=>{const path=new URL(response.url()).pathname;if(!path.startsWith('/api/')||response.status()<400)return;const payload=await response.json().catch(()=>({}));apiFaults.push({path,status:response.status(),code:String(payload.code||''),error:String(payload.error||'').slice(0,400)})});
     page.on('pageerror',error=>faults.push(error.message));
     page.on('console',message=>{if(/duplicate_route_owner|Ruta duplicada bloqueada/.test(message.text()))faults.push(message.text())});
     await page.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
@@ -23,7 +24,7 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.locator('#loginEmail').fill(email);
     await page.locator('#loginPassword').fill(password);
     await page.locator('#loginForm button[type=submit]').click();
-    await page.locator('#appShell').waitFor({state:'visible',timeout:60000});
+    try{await page.locator('#appShell').waitFor({state:'visible',timeout:60000})}catch(error){console.error('Authenticated UI failure',label,JSON.stringify({apiFaults,faults,toast:await page.locator('#toastRegion').textContent().catch(()=>null)}));throw error}
     await page.locator('#startupScreen').waitFor({state:'hidden',timeout:3000});
     assert.equal(await page.locator('#startupScreen').evaluate(node=>getComputedStyle(node).display),'none','launch overlay cannot cover authenticated shell');
     await page.locator('#v82DashboardFilters').waitFor({state:'visible',timeout:10000});

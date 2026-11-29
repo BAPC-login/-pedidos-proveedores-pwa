@@ -4,13 +4,14 @@ export * from './schema-v41-legacy-v45.js';
 // Canonical enterprise schema guard. Historical compatibility remains behind one public owner.
 const MARKER_KEY='schema-enterprise-v41-ready-v45';
 const MARKER_VERSION=41;
-let initializationPromise=null;
+// Cache only completed, plain-data results; never share request-owned pending I/O.
+const completedByBinding=new WeakMap();
 const rows=result=>result?.results||[];
 const safeJson=(value,fallback={})=>{try{return JSON.parse(value||'')}catch{return fallback}};
 async function markerReady(db){try{const row=await db.prepare('SELECT item_count FROM data_seed_state WHERE seed_key = ?').bind(MARKER_KEY).first();return Number(row?.item_count||0)>=MARKER_VERSION}catch{return false}}
 async function persistMarker(db){try{await db.prepare(`INSERT INTO data_seed_state(seed_key,item_count,completed_at) VALUES(?,?,?) ON CONFLICT(seed_key) DO UPDATE SET item_count=excluded.item_count,completed_at=excluded.completed_at`).bind(MARKER_KEY,MARKER_VERSION,new Date().toISOString()).run()}catch(error){console.warn('schema_v41_marker_write_failed',error?.message||error)}}
 async function tableColumns(db,table){try{return new Set(rows(await db.prepare(`PRAGMA table_info(${table})`).all()).map(item=>item.name))}catch{return new Set()}}
-async function ensureColumn(db,table,column,definition){const columns=await tableColumns(db,table);if(columns.has(column))return false;await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();return true}
+async function ensureColumn(db,table,column,definition){const columns=await tableColumns(db,table);if(columns.has(column))return false;try{await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run()}catch(error){const actual=await db.prepare(`PRAGMA table_info(${table})`).all();if((actual.results||[]).some(item=>item.name===column))return false;throw error}return true}
 async function repairApprovalPolicyDrift(db){
   const before=await tableColumns(db,'approval_policies');
   if(!before.size)return{repaired:false,reason:'table_missing'};
@@ -110,8 +111,8 @@ async function enterpriseSchemaReady(db){
 }
 export async function ensureEnterpriseSchemaV41(env){
   if(!env.DB)throw new Error('D1 binding DB is not available');
-  if(initializationPromise)return initializationPromise;
-  initializationPromise=(async()=>{
+  if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);
+  const completed=await (async()=>{
     const marker=await markerReady(env.DB);
     if(marker&&await enterpriseSchemaReady(env.DB))return{ready:true,added:{},fastPath:true,driftRepaired:false};
     const result=await ensureLegacyEnterpriseSchemaV41(env);
@@ -120,6 +121,7 @@ export async function ensureEnterpriseSchemaV41(env){
     if(!ready)throw new Error('Enterprise schema repair did not converge');
     await persistMarker(env.DB);
     return{...result,ready:true,fastPath:false,driftRepaired:true,approvalRepair,paymentRepair};
-  })().catch(error=>{initializationPromise=null;throw error});
-  return initializationPromise;
+  })();
+  completedByBinding.set(env.DB,completed);
+  return completed;
 }

@@ -1,10 +1,11 @@
 const rows=result=>result?.results||[];
-let initializationPromise=null;
+// Cache only completed, plain-data results; never share request-owned pending I/O.
+const completedByBinding=new WeakMap();
 
 async function ensureColumn(db,table,column,definition){
   const result=await db.prepare(`PRAGMA table_info(${table})`).all();
   if(rows(result).some(item=>item.name===column))return false;
-  await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+  try{await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run()}catch(error){const actual=await db.prepare(`PRAGMA table_info(${table})`).all();if((actual.results||[]).some(item=>item.name===column))return false;throw error}
   return true;
 }
 
@@ -112,8 +113,8 @@ const ddl=[
 
 export async function ensureEnterpriseSchemaV41(env){
   if(!env.DB)throw new Error('D1 binding DB is not available');
-  if(initializationPromise)return initializationPromise;
-  initializationPromise=(async()=>{
+  if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);
+  const completed=await (async()=>{
     const added={};
     added.supplierPaymentType=await ensureColumn(env.DB,'suppliers','payment_term_type',"TEXT NOT NULL DEFAULT 'delivery'");
     added.supplierPaymentDays=await ensureColumn(env.DB,'suppliers','payment_term_days','INTEGER NOT NULL DEFAULT 0');
@@ -157,6 +158,7 @@ export async function ensureEnterpriseSchemaV41(env){
       WHEN lower(payment_terms) LIKE '%7%' THEN 7 ELSE payment_term_days END
       WHERE payment_terms<>'' AND payment_term_days=0`).run();
     return{ready:true,added};
-  })().catch(error=>{initializationPromise=null;throw error});
-  return initializationPromise;
+  })();
+  completedByBinding.set(env.DB,completed);
+  return completed;
 }
