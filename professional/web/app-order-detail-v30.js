@@ -7,7 +7,7 @@ import {renderCompactReception} from './reception-compact-v96.js';
 
 const navigate=async view=>(await import('./app-navigation-v14.js')).openRoute(view,view==='operations'?'home':'');
 const number=value=>Number(String(value??0).replace(',','.'))||0;
-const stateLabel=value=>({editing:'En edición',emitted:'Emitido',received:'Listo para cerrar',cancelled:'Archivado'}[value]||'Emitido');
+const stateLabel=value=>({editing:'En edición',emitted:'Emitido',received:'Listo para cerrar',cancelled:'Anulado',closed:'Cerrado'}[value]||'Emitido');
 const issueLabel=value=>({QUANTITY_SHORT:'Cantidad inferior al pedido',QUANTITY_OVER:'Cantidad superior al pedido',QUANTITY_EXCESS:'Cantidad superior al pedido',PRICE_MISMATCH:'Precio distinto al esperado',PRICE_HIGH:'Precio superior al esperado',PRICE_LOW:'Precio inferior al esperado',NOT_RECEIVED:'Recepción pendiente',NOT_INVOICED:'Factura pendiente',MISSING_RECEPTION:'Recepción pendiente',MISSING_INVOICE:'Factura pendiente',PRODUCT_UNMATCHED:'Producto sin vincular'}[String(value||'').toUpperCase()]||String(value||'').replaceAll('_',' ').toLowerCase().replace(/^./,letter=>letter.toUpperCase()));
 const pending=item=>Math.max(0,Number(item.quantityOrdered||0)-Number(item.quantityReceived||0));
 const currentState=(summary,order)=>summary.publicState||(['partially_received','received','reconciled','closed'].includes(order.status)?'received':order.status==='draft'?'editing':order.status==='cancelled'?'cancelled':'emitted');
@@ -23,33 +23,30 @@ async function openReception(order,invoices=[]){
   // El cotejo existente retorna cantidades facturadas en unidades físicas.
   // La presentación las convierte al formato pedido, descuenta lo ya recibido y limita lo sugerido al pendiente.
   const comparison=hasLinkedInvoice
-    ?(await api('/api/orders/'+encodeURIComponent(order.id)+'/reconcile-three-way',{fresh:true,timeout:20000}).catch(()=>null))?.reconciliation
+    ?(await api('/api/orders/'+encodeURIComponent(order.id)+'/reconcile-three-way',{fresh:true,timeout:20000}))?.reconciliation
     :null;
+  if(hasLinkedInvoice&&!Array.isArray(comparison?.items))throw new Error('No se pudo obtener el cotejo de la factura. Reintenta antes de recepcionar.');
+  const receptionKey=crypto.randomUUID();
   openModal({eyebrow:'RECEPCIÓN',title:order.folio,
     subtitle:order.supplierName+' · ajusta las cantidades y despliega incidencias solo cuando corresponda.',
     size:'large',body:renderCompactReception(items,comparison?.items||[],hasLinkedInvoice),
     submitLabel:'Confirmar recepción',onSubmit:async form=>{
       const rows=$$('[data-reception-line]');
       const receptionItems=rows.map(row=>{
-        const accepted=number(row.querySelector('[name=accepted]').value),rejected=number(row.querySelector('[name=rejected]').value);
+        const accepted=Number(row.querySelector('[name=accepted]').value),rejected=Number(row.querySelector('[name=rejected]').value);
         const maximum=number(row.dataset.pending),type=row.querySelector('[name=qualityType]').value;
         if(!Number.isFinite(accepted)||!Number.isFinite(rejected)||accepted<0||rejected<0)throw new Error('Las cantidades no pueden ser negativas.');
         if(accepted+rejected>maximum&&type!=='overage')throw new Error('La suma supera lo pendiente en '+row.querySelector('.v96-reception-name').textContent+'. Marca “Excedente” cuando corresponda.');
-        return{orderItemId:row.dataset.receptionLine,quantityAccepted:accepted,quantityRejected:rejected,rejectionReason:row.querySelector('[name=qualityNote]').value,lotNumber:row.querySelector('[name=lotNumber]').value,expiresAt:row.querySelector('[name=expiresAt]').value||null};
+        return{orderItemId:row.dataset.receptionLine,quantityAccepted:accepted,quantityRejected:rejected,qualityType:type||((accepted+rejected<maximum)?'missing':''),qualityNote:row.querySelector('[name=qualityNote]').value,rejectionReason:row.querySelector('[name=qualityNote]').value,lotNumber:row.querySelector('[name=lotNumber]').value,expiresAt:row.querySelector('[name=expiresAt]').value||null,temperature:row.querySelector('[name=temperature]').value};
       });
-      if(!receptionItems.some(item=>item.quantityAccepted>0||item.quantityRejected>0))throw new Error('Registra al menos una cantidad aceptada o rechazada.');
-      const saved=await api('/api/orders/'+encodeURIComponent(order.id)+'/receptions',{method:'POST',
-        json:{items:receptionItems,notes:form.get('notes'),receivedAt:form.get('receivedAt')||undefined,deliveryNoteNumber:form.get('deliveryNoteNumber')},timeout:45000}),receptionId=saved.reception.id;
-      for(const row of rows){
-        const type=row.querySelector('[name=qualityType]').value,rejected=number(row.querySelector('[name=rejected]').value),
-          lot=row.querySelector('[name=lotNumber]').value,expiresAt=row.querySelector('[name=expiresAt]').value,
-          temperature=row.querySelector('[name=temperature]').value,note=row.querySelector('[name=qualityNote]').value,
-          file=row.querySelector('[name=qualityPhoto]').files?.[0];
-        if(!type&&!rejected&&!lot&&!expiresAt&&!temperature&&!note&&!file)continue;
-        const photoFileId=await uploadQualityPhoto(file);
-        await api('/api/receptions/'+encodeURIComponent(receptionId)+'/quality',{method:'POST',
-          json:{type:type||(rejected?'damaged':lot?'lot':expiresAt?'expired':temperature?'temperature':'note'),quantity:rejected,lotNumber:lot,expiresAt,temperature:temperature===''?undefined:Number(temperature),note,photoFileId},timeout:30000});
-      }
+      const zero=!receptionItems.some(item=>item.quantityAccepted>0||item.quantityRejected>0);
+      if(zero&&!confirm('¿Confirmas que no llegó ningún producto? Se registrará una recepción con faltantes, no un ingreso de stock.'))return;
+      const receivedAt=String(form.get('receivedAt')||'').slice(0,10),today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago'}).format(new Date());
+      const historicalDateConfirmed=Boolean(receivedAt&&receivedAt<today&&confirm('¿Confirmas la recepción histórica del '+receivedAt+'?'));
+      if(receivedAt&&receivedAt<today&&!historicalDateConfirmed)return;
+      for(let index=0;index<rows.length;index++){const file=rows[index].querySelector('[name=qualityPhoto]').files?.[0];if(file)receptionItems[index].photoFileId=await uploadQualityPhoto(file)}
+      await api('/api/orders/'+encodeURIComponent(order.id)+'/receptions',{method:'POST',headers:{'Idempotency-Key':receptionKey},
+        json:{items:receptionItems,expectedRevision:order.revision,confirmNoDelivery:zero,historicalDateConfirmed,notes:form.get('notes'),receivedAt:receivedAt||undefined,deliveryNoteNumber:form.get('deliveryNoteNumber')},timeout:45000});
       toast('Recepción registrada · el pedido ya puede cerrarse');
       state.cache.orders=[];
       // No cambia la ruta ni vuelve a Home; conserva abierta la ficha del mismo pedido.
@@ -110,7 +107,8 @@ export async function openOrderDetail(id){
   if(editing&&cap.orders?.editDraft)actions.push('<button class="btn primary" id="v30EditOrder">Editar pedido</button>');
   if(editing&&summary.batchId&&cap.orders?.emit)actions.push('<button class="btn primary primary-wide" id="v30EmitOrder">Emitir archivo</button>');
   if(!editing&&cap.invoices?.upload&&invoices.length===0)actions.push('<button class="btn" id="v30AttachInvoice">Subir factura</button>');
-  if(!editing&&paymentRole)actions.push('<button class="btn" id="v30Payment">Pagos</button>');
+  if(!editing&&paymentRole&&invoices.some(i=>i.status!=='void')&&(hasReception||terminal))actions.push('<button class="btn" id="v30Payment">Registrar medio de pago</button>');
+  if(!editing&&!terminal&&order.items.some(i=>pending(i)>0)&&['owner','admin','receiver','purchaser'].includes(role))actions.push('<button class="btn primary" id="v30Reception">Confirmar recepción</button>');
   // La recepción se muestra dentro de la revisión de factura, no en un segundo formulario.
   if(!editing&&!terminal&&hasReception&&['partially_received','received','reconciled'].includes(order.status))actions.push('<button class="btn primary primary-wide" id="v30CloseOrder">Finalizar y archivar</button>');
   if(!editing&&!terminal&&!hasReception&&canNoShow&&['requested','approved','sent','confirmed'].includes(order.status))actions.push('<button class="btn danger" id="v30NoShow">Proveedor no presentado</button>');
@@ -118,7 +116,7 @@ export async function openOrderDetail(id){
   if(cap.orders?.duplicate)actions.push('<button class="btn" id="v30Duplicate">Duplicar</button>');
   if((editing&&cap.orders?.deleteDraft)||(!editing&&cap.orders?.deleteEmitted))actions.push('<button class="btn danger" id="v30DeleteOrder">Eliminar</button>');
   const documentSection=latest?`<section class="v30-section"><div><h3>PDF del proveedor</h3><p>${esc(latest.name)}</p></div><div class="v30-action-grid"><button class="btn" data-document-key="${esc(latest.key)}" data-document-name="${esc(latest.name)}" data-document-mode="preview">Vista previa</button><button class="btn" data-document-key="${esc(latest.key)}" data-document-name="${esc(latest.name)}" data-document-mode="download">Guardar</button><button class="btn" data-document-key="${esc(latest.key)}" data-document-name="${esc(latest.name)}" data-document-mode="share">Compartir</button></div></section>`:`<section class="v30-section"><div><h3>PDF del proveedor</h3><p>Se generará con la versión más reciente del pedido.</p></div><button class="btn primary" id="v30GeneratePdf">Generar PDF</button></section>`;
-  const workflowHint=!editing&&!terminal?`<section class="v30-inline-notice"><strong>${hasReception?'Recepción registrada · puedes cerrar':'Recepción pendiente'}</strong><p>${hasReception?'Puedes cerrar ahora; la factura pendiente puede vincularse después. La revisión de diferencias y el pago son opcionales.':'Carga la factura: revisa cada línea, confirma cantidades recibidas e incidencias en una sola lista.'}</p></section>`:'';
+  const workflowHint=!editing&&!terminal?`<section class="v30-inline-notice"><strong>${hasReception?'Recepción registrada · puedes cerrar':'Recepción pendiente'}</strong><p>${hasReception?'Puedes cerrar ahora; la factura pendiente puede vincularse después. La revisión de diferencias y el pago son opcionales.':'Vincula o adjunta la factura cuando esté disponible. Confirma las cantidades físicas recibidas, incluso si todavía no tienes factura.'}</p></section>`:'';
   openModal({eyebrow:order.folio,title:order.supplierName,subtitle:`${order.locationName} · ${order.costCenterName||'Centro de costo'}`,size:'large',hideSubmit:true,body:`<section class="v30-summary-card"><div class="v30-summary-top"><div><span class="v30-reconcile-status ${status==='received'?'ok':status==='editing'?'review':''}">${esc(stateLabel(status))}</span><h3>${order.items.length} productos</h3><p>Entrega ${order.deliveryDate?date(order.deliveryDate):'sin fecha definida'}</p></div><div class="v30-metric"><strong>${money(summary.invoicedGrossTotal||0)}</strong><small>Total facturado</small></div></div>${actions.length?`<div class="v30-action-grid">${actions.join('')}</div>`:'<p>Tu perfil tiene acceso de consulta para este pedido.</p>'}</section>${workflowHint}<div class="v30-item-list">${order.items.map(item=>`<article class="v30-item-card"><header><div><h4>${esc(item.description)}</h4><small>${esc(item.orderUnit)}${Number(item.unitsPerOrderUnit)>1?` × ${item.unitsPerOrderUnit}`:''}</small></div>${item.productId?`<button class="btn small" data-price-history="${esc(item.productId)}">Historial</button>`:''}</header><div class="v30-metrics"><article class="v30-metric"><strong>${Number(item.quantityOrdered||0)}</strong><small>Pedido</small></article><article class="v30-metric"><strong>${Number(item.quantityReceived||0)}</strong><small>Recibido</small></article><article class="v30-metric"><strong>${pending(item)}</strong><small>Pendiente</small></article><article class="v30-metric"><strong>${money(item.expectedGrossUnitPrice||0)}</strong><small>Precio esperado</small></article></div></article>`).join('')}</div>${documentSection}<section class="v30-section"><div class="v30-section-head"><div><h3>Facturas vinculadas</h3><p>${invoices.length?`${invoices.length} documento${invoices.length===1?'':'s'}`:'Factura pendiente. Puedes adjuntarla incluso después del cierre operativo.'}</p></div>${!editing&&cap.invoices?.upload&&invoices.length===0?'<button class="btn" id="v30AttachInvoiceBottom">Subir factura</button>':''}</div><div class="v30-item-list">${invoices.map(invoice=>`<article class="v30-item-card"><header><div><h4>Documento ${esc(invoice.invoiceNumber)}</h4><small>${date(invoice.invoiceDate)} · ${money(invoice.grossTotal)}</small></div>${invoice.pdfKey?`<button class="btn small" data-invoice-file="${esc(invoice.pdfKey)}" data-invoice-name="${esc(invoice.pdfName||`factura-${invoice.invoiceNumber}.pdf`)}">Abrir</button>`:''}</header></article>`).join('')}</div></section>`});
   const attach=()=>{closeModal('invoice');setTimeout(()=>{if(window.NuvastoMultiInvoice?.open)window.NuvastoMultiInvoice.open({orderId:order.id,returnToHistory:state.view==='history'}).catch(error=>toast(error.message,'error'));else openInvoiceAnalysisV30({orderId:order.id,returnToHistory:state.view==='history'}).catch(error=>toast(error.message,'error'));},0)};
   $('#v111AssignEvent')?.addEventListener('click',()=>import('./app-purchase-contexts-v111.js').then(m=>m.assignPurchaseContext('order',order.id,order.locationId,()=>openOrderDetail(order.id))).catch(e=>toast(e.message,'error')));
