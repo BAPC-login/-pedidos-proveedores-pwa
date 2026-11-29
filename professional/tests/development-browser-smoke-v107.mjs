@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import {assertLocalOnly} from './local-only-guard.mjs';
 import { chromium, webkit, devices } from 'playwright';
 
 const base=String(process.env.NUVASTO_BASE_URL||'').replace(/\/$/,'');
 const email=String(process.env.NUVASTO_E2E_EMAIL||'');
 const password=String(process.env.NUVASTO_E2E_PASSWORD||'');
-assert.equal(new URL(base).hostname,'pedidos-pro-ai-dev.botreservasmultilocal.workers.dev','isolated DEV only');
+if(process.env.NUVASTO_LOCAL_ONLY==='1')await assertLocalOnly(base);
+else assert.equal(new URL(base).origin,'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev','isolated DEV only');
 assert.equal(email,'e2e@nuvasto.dev');
 assert.ok(password);
 const health=await fetch(base+'/platform/health').then(r=>r.json());
