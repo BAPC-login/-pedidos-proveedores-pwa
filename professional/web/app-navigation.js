@@ -4,7 +4,7 @@ import {initializeCompanyProfileV94 as initializeCompanyProfile} from './app-com
 import {initialRoute,initializeRouter,openRoute,registerRouteRenderer} from './app-router.js';
 
 const standard=['dashboard','orders','invoices','catalog','suppliers','team','audit','settings'];
-const deferred=['operations','receiving','history','enterprise','professional','documents','finance','approvals','masterdata','intelligence','planning','permissions','system'];
+const deferred=['operations','receiving','history','enterprise','professional','documents','finance','approvals','masterdata','intelligence','planning','permissions','system','events'];
 let initialized=false;
 function renderSuppliersRoute(){return renderSuppliersWorkspace()}
 function register(){
