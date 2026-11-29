@@ -1,9 +1,11 @@
+import {reportQueryMetrics} from './query-metrics-v111.js';
 import {HttpError} from '../core.js';
 const rows=result=>result?.results||[];
 const MAX_RELATIONS=20000,MAX_LEGACY_PRODUCTS=10000;
 const str=(v,n=160)=>String(v||'').trim().slice(0,n);
 const num=(v,d=0)=>Number(v??d);
 export async function readCatalog(env,actor,url,{paged=false}={}){
+  const started=performance.now();
   const q=str(url.searchParams.get('q')),supplier=str(url.searchParams.get('supplierId')),center=str(url.searchParams.get('costCenterId')),productId=str(url.searchParams.get('productId'),200);
   const scope=Array.isArray(actor.locationScope)?actor.locationScope.filter(Boolean):[],all=scope.includes('*');
   if(!all&&!scope.length)return{products:[],page:{hasMore:false,nextCursor:''}};
@@ -26,6 +28,7 @@ export async function readCatalog(env,actor,url,{paged=false}={}){
     env.DB.prepare(selected+` SELECT p.id product_id,sp.id,sp.supplier_id,sp.supplier_sku,sp.supplier_name,sp.order_unit,sp.units_per_order_unit,sp.minimum_quantity,sp.quantity_multiple,sp.last_gross_unit_price,s.name supplier_name_display FROM selected p JOIN supplier_products sp ON sp.product_id=p.id AND sp.org_id=? AND sp.active=1 AND (?='' OR sp.supplier_id=?) JOIN suppliers s ON s.id=sp.supplier_id AND s.org_id=sp.org_id ORDER BY p.id,sp.id LIMIT ?`).bind(...args,actor.orgId,supplier,supplier,MAX_RELATIONS+1),
     env.DB.prepare(selected+` SELECT pc.product_id,cc.id,cc.location_id,cc.name,cc.code,l.name location_name FROM selected p JOIN product_cost_centers pc ON pc.product_id=p.id AND pc.org_id=? JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id AND cc.active=1 JOIN locations l ON l.id=cc.location_id AND l.org_id=cc.org_id WHERE (?='*' OR instr(','||?||',',','||cc.location_id||',')>0) ORDER BY p.id,cc.id LIMIT ?`).bind(...args,actor.orgId,scopeText,scopeText,MAX_RELATIONS+1)
   ]);
+  const metrics=reportQueryMetrics(env,paged?'catalog.page':'catalog.legacy',started,results);
   const base=rows(results[0]),relations=rows(results[1]),centers=rows(results[2]),hasMore=base.length>limit;
   if((!paged&&hasMore)||relations.length>MAX_RELATIONS||centers.length>MAX_RELATIONS)throw new HttpError(413,'Catálogo demasiado amplio; usa filtros o la consulta paginada.','catalog_load_limit');
   const pageRows=base.slice(0,limit),map=new Map(pageRows.map(p=>[p.id,{id:p.id,name:p.name,brand:p.brand,variant:p.variant,categoryId:p.category_id,categoryName:p.category_name,contentValue:num(p.content_value),contentUnit:p.content_unit,baseUnit:p.base_unit,barcode:p.barcode,active:Boolean(p.active),suppliers:[],costCenters:[]}]));
@@ -33,5 +36,5 @@ export async function readCatalog(env,actor,url,{paged=false}={}){
   for(const c of centers){const p=map.get(c.product_id);if(p)p.costCenters.push({id:c.id,locationId:c.location_id,locationName:c.location_name,name:c.name,code:c.code})}
   const products=[...map.values()];
   if(!paged){const sort=new Map(pageRows.map(p=>[p.id,num(p.sort_order)]));products.sort((a,b)=>Number(b.active)-Number(a.active)||sort.get(a.id)-sort.get(b.id)||a.name.localeCompare(b.name,'es')||a.id.localeCompare(b.id))}
-  return{products,page:{limit,hasMore,nextCursor:hasMore?pageRows.at(-1).id:''}};
+  return{products,page:{limit,hasMore,nextCursor:hasMore?pageRows.at(-1).id:''},...(env.LOCAL_METRICS==='true'?{metrics}:{})};
 }
