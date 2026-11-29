@@ -1,3 +1,4 @@
+import {listInvoiceCandidates,linkExistingInvoice} from './api/order-invoice-link-v112.js';
 import coreWorker from './index-v40.js';
 import enterpriseWorker from './index-v41.js';
 import orderingWorker from './index-v42.js';
@@ -35,6 +36,8 @@ export default{async fetch(request,env,ctx){const startedAt=Date.now(),url=new U
   if(method==='POST'&&path==='/api/auth/passkeys/register/options'){const actor=await authenticate(request,env);return decorate(ok(await beginPasskeyRegistration(request,env,actor),request,env),request,env,startedAt,'auth-passkey')}
   if(method==='POST'&&path==='/api/auth/passkeys/register/verify'){const actor=await authenticate(request,env);return decorate(ok({passkey:await finishPasskeyRegistration(request,env,actor)},request,env),request,env,startedAt,'auth-passkey')}
   const passkeyDelete=path.match(/^\/api\/auth\/passkeys\/([^/]+)$/);if(method==='DELETE'&&passkeyDelete){const actor=await authenticate(request,env);return decorate(ok(await revokePasskey(request,env,actor,decodeURIComponent(passkeyDelete[1])),request,env),request,env,startedAt,'auth-passkey')}
+  const invoiceLink=path.match(/^\/api\/orders\/([^/]+)\/invoice-link$/);
+  if(invoiceLink&&['GET','POST'].includes(method)){await ensureSchema(env);const actor=await authenticate(request,env),id=decodeURIComponent(invoiceLink[1]);const data=method==='GET'?await listInvoiceCandidates(env,actor,id,url):await linkExistingInvoice(request,env,actor,id);return decorate(ok(data,request,env),request,env,startedAt,'invoice-link')}
   if(path==='/api/purchase-contexts'||/^\/api\/purchase-contexts\/[^/]+\/links$/.test(path)){
     if(String(env.PURCHASE_CONTEXTS_ENABLED||'')!=='true')throw new HttpError(404,'Módulo no habilitado','not_found');
     await ensureSchema(env);const actor=await authenticate(request,env);
