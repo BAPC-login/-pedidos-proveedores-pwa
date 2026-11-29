@@ -24,6 +24,9 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.locator('#loginPassword').fill(password);
     await page.locator('#loginForm button[type=submit]').click();
     await page.locator('#appShell').waitFor({state:'visible',timeout:60000});
+    await page.locator('#startupScreen').waitFor({state:'hidden',timeout:3000});
+    assert.equal(await page.locator('#startupScreen').evaluate(node=>getComputedStyle(node).display),'none','launch overlay cannot cover authenticated shell');
+    await page.locator('#v82DashboardFilters').waitFor({state:'visible',timeout:10000});
     await page.locator('#v82DashboardContent .v82-kpis').first().waitFor({state:'visible',timeout:60000});
     const owners=await page.evaluate(async()=>{const router=await import('/app-router.js');return router.registeredRouteOwners()});
     assert.equal(owners.receiving,'renderReceivingV41');
