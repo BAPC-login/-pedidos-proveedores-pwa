@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
@@ -22,4 +23,4 @@ tool('get_pending_receptions','Read reception queue; no changes',{locationId:id.
 tool('preview_purchase_line','Calculate an indicative purchase line without persisting or emitting',{productId:id,supplierId:id,costCenterId:id,quantity:z.number().positive().max(10000)},api.previewDraft);
 return server;
 }
-if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){const api=makeLocalClient({token:process.env.NUVASTO_LOCAL_SESSION});await api.verify();await createServer(api).connect(new StdioServerTransport())}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const api=makeLocalClient({token:process.env.NUVASTO_LOCAL_SESSION});await api.verify();await createServer(api).connect(new StdioServerTransport())}
