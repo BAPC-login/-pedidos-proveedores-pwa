@@ -6,7 +6,7 @@ const sample={id:'line-a',description:'Pisco Mistral 1 L',orderUnit:'CAJA',units
 assert.deepEqual(receptionPrefill(sample,null,false),{quantity:3,source:'pedido',pending:3,invoiceQuantity:null});
 assert.deepEqual(receptionPrefill(sample,{id:'line-a',invoiced:18},true),{quantity:2,source:'factura',pending:3,invoiceQuantity:3});
 assert.equal(receptionPrefill(sample,{id:'line-a',invoiced:120},true).quantity,3,'invoice prefill cannot exceed pending quantity');
-assert.equal(receptionPrefill(sample,{id:'line-a',invoiced:0},true).source,'pedido','unmatched invoice line falls back to order');
+assert.equal(receptionPrefill(sample,{id:'line-a',invoiced:0},true).source,'sin_coincidencia','unmatched invoice line must not assume delivery');
 assert.equal(receptionPrefill({...sample,unitsPerOrderUnit:1,quantityReceived:0,quantityOrdered:1.5},{invoiced:1.245},true).quantity,1.245,'decimal quantities retain precision');
 assert.equal(receptionPrefill({...sample,quantityOrdered:2,quantityReceived:5},{invoiced:1},true).quantity,0,'already received items do not prefill negative');
 
