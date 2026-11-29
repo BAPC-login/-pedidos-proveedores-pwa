@@ -1,3 +1,4 @@
+import {identityOf,replayable} from './app-session-scope-v111.js';
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -45,7 +46,8 @@ const workerJobs=new Map();
 const toastJobs=new Map();
 let launchExitTimer=0;
 
-function cacheKeyFor(path){return `${state.token.slice(-12)}:${path}`}
+let cacheEpoch=0;
+function cacheKeyFor(path){return `${state.token}:${path}`}
 function requestTimeoutError(){return Object.assign(new Error('La solicitud tardó demasiado. Intenta nuevamente.'),{code:'request_timeout',status:0})}
 function requestSupersededError(){return Object.assign(new Error(''),{code:'request_superseded',status:0,silent:true})}
 function isSWRPath(path){return SWR_PATHS.some(pattern=>pattern.test(String(path||'')))}
@@ -88,12 +90,12 @@ async function sessionStillValid(){
     .then(response=>response.ok?true:response.status===401?false:true).catch(()=>true).finally(()=>{clearTimeout(timer);sessionValidationPromise=null});
   return sessionValidationPromise;
 }
-function clearResponseCache(){responseCache.clear();pendingRequests.clear()}
+function clearResponseCache(){cacheEpoch++;responseCache.clear();pendingRequests.clear()}
 function seedResponseCache(path,value){const cacheKey=cacheKeyFor(path);responseCache.set(cacheKey,{time:Date.now(),value});pendingRequests.delete(cacheKey);return value}
 function staleResponse(cacheKey){const cached=responseCache.get(cacheKey);if(!cached)return null;return Date.now()-cached.time<=STALE_FALLBACK_MAX_AGE?cached.value:null}
 
 async function networkRequest(path,options,method,cacheKey,stale,{background=false}={}){
-  const started=performance.now();
+  const started=performance.now(),requestToken=state.token,requestEpoch=cacheEpoch;
   const headers = new Headers(options.headers || {});
   if (state.token) headers.set('Authorization',`Bearer ${state.token}`);
   const controller=new AbortController(),upstreamSignal=options.signal,viewSignal=method==='GET'&&!options.persist?routeRequestController.signal:null;
@@ -117,12 +119,13 @@ async function networkRequest(path,options,method,cacheKey,stale,{background=fal
         const retryAfter=Math.max(10,Number(response.headers.get('Retry-After')||60));
         apiBackoffUntil=Date.now()+Math.min(retryAfter,300)*1000;
       }
-      if (response.status === 401 && state.token) {
+      if (response.status === 401 && state.token&&state.token===requestToken) {
         const invalid=String(path)==='/api/me'||String(payload.code||'').includes('session_')||!(await sessionStillValid());
-        if(invalid)logoutLocal();
+        if(invalid&&state.token===requestToken)logoutLocal();
       }
       if (!response.ok || payload.ok === false) throw Object.assign(new Error(payload.error || 'No se pudo completar la operación'),{code:payload.code,status:response.status,details:payload.details});
-      if(method==='GET')seedResponseCache(path,payload);else clearResponseCache();
+      if(state.token!==requestToken)throw requestSupersededError();
+      if(method==='GET'){if(cacheEpoch===requestEpoch)seedResponseCache(path,payload)}else clearResponseCache();
       return payload;
     };
     const payload=method==='GET'?await withGetSlot(execute):await execute();
@@ -133,7 +136,7 @@ async function networkRequest(path,options,method,cacheKey,stale,{background=fal
     const normalized=aborted?(viewAborted&&!timeoutHit?requestSupersededError():requestTimeoutError()):error;
     const recoverable=method==='GET'&&!options.noStaleFallback&&stale&&!viewAborted&&(!normalized?.status||Number(normalized.status)===429||Number(normalized.status)>=500);
     metric({path,method,duration:Math.round(performance.now()-started),status:normalized?.code||'error',background});
-    if(recoverable){console.warn('api_stale_fallback',path,normalized?.code||normalized?.message||normalized);return stale}
+    if(recoverable&&state.token===requestToken&&cacheEpoch===requestEpoch){console.warn('api_stale_fallback',path,normalized?.code||normalized?.message||normalized);return stale}
     throw normalized;
   }finally{clearTimeout(timer)}
 }
@@ -184,10 +187,19 @@ function openDb(){return new Promise((resolve,reject)=>{
     request.onblocked=()=>finish(reject,Object.assign(new Error('indexeddb_blocked'),{code:'indexeddb_blocked'}));
   }catch(error){finish(reject,error)}
 })}
-async function queueMutation(path,method,json){const db=await openDb();const mutation={id:crypto.randomUUID(),path,method,json,createdAt:new Date().toISOString()};await new Promise((resolve,reject)=>{const tx=db.transaction('mutations','readwrite');tx.objectStore('mutations').put(mutation);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();updateSyncChip().catch(()=>{});return mutation}
-async function readMutations(){const db=await openDb();return new Promise((resolve,reject)=>{let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);db.close();fn(value)};const timer=setTimeout(()=>finish(resolve,[]),1800);try{const r=db.transaction('mutations').objectStore('mutations').getAll();r.onsuccess=()=>finish(resolve,r.result||[]);r.onerror=()=>finish(reject,r.error)}catch(error){finish(reject,error)}})}
+async function queueMutation(path,method,json){const identity=identityOf(state.me);if(!identity||!state.token)throw new Error('Inicia sesión antes de guardar una operación pendiente');const db=await openDb();const mutation={id:crypto.randomUUID(),...identity,path,method,json,createdAt:new Date().toISOString()};await new Promise((resolve,reject)=>{const tx=db.transaction('mutations','readwrite');tx.objectStore('mutations').put(mutation);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();updateSyncChip().catch(()=>{});return mutation}
+async function readMutations({all=false}={}){const db=await openDb();return new Promise((resolve,reject)=>{let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);db.close();fn(value)};const timer=setTimeout(()=>finish(resolve,[]),1800);try{const r=db.transaction('mutations').objectStore('mutations').getAll();r.onsuccess=()=>finish(resolve,all?(r.result||[]):replayable(r.result||[],identityOf(state.me)));r.onerror=()=>finish(reject,r.error)}catch(error){finish(reject,error)}})}
 async function removeMutation(id){const db=await openDb();return new Promise((resolve,reject)=>{const tx=db.transaction('mutations','readwrite');tx.objectStore('mutations').delete(id);tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>{db.close();reject(tx.error)}})}
-async function syncMutations(){if(!navigator.onLine||!state.token)return;for(const mutation of await readMutations().catch(()=>[])){try{await api(mutation.path,{method:mutation.method,json:mutation.json,headers:{'Idempotency-Key':mutation.id},persist:true});await removeMutation(mutation.id)}catch(error){if(error.status===401)break;console.warn('sync_failed',mutation,error)}}await updateSyncChip()}
+let syncing=false;
+async function syncMutations(){
+ if(syncing||!navigator.onLine||!state.token||!identityOf(state.me))return;
+ syncing=true;const token=state.token,identity=identityOf(state.me);
+ try{for(const mutation of replayable(await readMutations({all:true}).catch(()=>[]),identity)){
+  if(state.token!==token||JSON.stringify(identityOf(state.me))!==JSON.stringify(identity))break;
+  try{await api(mutation.path,{method:mutation.method,json:mutation.json,headers:{'Idempotency-Key':mutation.id},persist:true});await removeMutation(mutation.id)}
+  catch(error){if(error.status===401||error.status===403||error.status===409)break;console.warn('sync_failed',mutation.id,error?.code||'error');break}
+ }}finally{syncing=false;await updateSyncChip()}
+}
 async function updateSyncChip(){const count=(await readMutations().catch(()=>[])).length;const chip=$('#syncChip');if(!chip)return;chip.querySelector('span').textContent=!navigator.onLine?'Sin conexión':count?`${count} pendiente${count===1?'':'s'}`:'Sincronizado';chip.classList.toggle('pending',count>0||!navigator.onLine)}
 function hideStartup(){
   const startup=$('#startupScreen');if(!startup)return;
@@ -204,5 +216,5 @@ function renderWorkspaceIdentity(organization){
   if(mobileMark){mobileMark.src=state.organizationLogoUrl||'./nuvasto-mark.svg';mobileMark.alt=state.organizationLogoUrl?`Logo ${organization.name}`:'';mobileMark.closest('.brand-mark')?.classList.toggle('has-workspace-logo',Boolean(state.organizationLogoUrl))}
 }
 function showApp(){hideStartup();$('#authScreen')?.classList.add('hidden');$('#appShell')?.classList.remove('hidden');const {user,organization,plan}=state.me;$('#workspaceName').textContent=organization.name;$('#workspacePlan').textContent=user.isPlatformOwner?'Owner de plataforma':`Plan ${plan.name==='free'?'gratuito':plan.name}`;renderWorkspaceIdentity(organization);$('#workspaceCard').disabled=false;$('#workspaceCard').classList.add('selectable');$('#workspaceChevron').classList.remove('hidden');$('#userName').textContent=user.displayName;$('#userRole').textContent=roleNames[user.role]||user.role;$('#userAvatar').textContent=initials(user.displayName);$('#mobileWorkspaceName')&&($('#mobileWorkspaceName').textContent=organization.name);$('#mobileUserAvatar')&&($('#mobileUserAvatar').textContent=initials(user.displayName));$$('.admin-only').forEach(node=>node.classList.toggle('hidden',!isAdmin()))}
-function logoutLocal(){beginViewRequestScope();state.token='';state.me=null;state.organizationLogoUrl='';clearResponseCache();localStorage.removeItem('pp:token');showAuth()}
+function logoutLocal(){beginViewRequestScope();state.token='';state.me=null;state.organizationLogoUrl='';for(const key of Object.keys(state.cache))state.cache[key]=Array.isArray(state.cache[key])?[]:null;clearResponseCache();localStorage.removeItem('pp:token');showAuth()}
 export {$,$$,esc,money,date,roleNames,state,api,toast,initials,isAdmin,canBuy,setBusy,setTheme,queueMutation,readMutations,syncMutations,updateSyncChip,showAuth,showApp,logoutLocal,sessionStillValid,clearResponseCache,seedResponseCache,beginViewRequestScope,runDataWorker};
