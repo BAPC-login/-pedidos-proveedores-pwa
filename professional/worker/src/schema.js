@@ -10,7 +10,8 @@ const MARKER_KEY='schema-core-v32-ready-v45';
 const MARKER_VERSION=Number(SCHEMA_VERSION);
 const PERFORMANCE_MARKER='performance-indexes-r52';
 const EXTRA_RECEPTION_MARKER='reception-extra-items-v88';
-let initializationPromise=null;
+// Cache only completed, plain-data results; never share request-owned pending I/O.
+const completedByBinding=new WeakMap();
 
 async function markerReady(db){try{const row=await db.prepare('SELECT item_count FROM data_seed_state WHERE seed_key = ?').bind(MARKER_KEY).first();return Number(row?.item_count||0)>=MARKER_VERSION}catch{return false}}
 async function persistMarker(db){try{await db.prepare(`INSERT INTO data_seed_state(seed_key,item_count,completed_at) VALUES(?,?,?) ON CONFLICT(seed_key) DO UPDATE SET item_count=excluded.item_count,completed_at=excluded.completed_at`).bind(MARKER_KEY,MARKER_VERSION,new Date().toISOString()).run()}catch(error){console.warn('schema_marker_write_failed',error?.message||error)}}
@@ -36,4 +37,6 @@ async function ensureContextNotesV105(db){
     db.prepare(`INSERT INTO data_seed_state(seed_key,item_count,completed_at) VALUES(?,?,?) ON CONFLICT(seed_key) DO UPDATE SET item_count=excluded.item_count,completed_at=excluded.completed_at`).bind(CONTEXT_MARKER,1,new Date().toISOString())
   ]);
 }
-export async function ensureSchema(env){if(!env.DB)throw new Error('D1 binding DB is not available');if(initializationPromise)return initializationPromise;initializationPromise=(async()=>{if(await markerReady(env.DB)){const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB),ensureContextNotesV105(env.DB)]);return{initialized:true,seeded:false,version:SCHEMA_VERSION,statements:0,fastPath:true,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}}const result=await ensureLegacySchema(env);await persistMarker(env.DB);const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB),ensureContextNotesV105(env.DB)]);return{...result,fastPath:false,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}})().catch(error=>{initializationPromise=null;throw error});return initializationPromise}
+export async function ensureSchema(env){if(!env.DB)throw new Error('D1 binding DB is not available');if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);const completed=await (async()=>{if(await markerReady(env.DB)){const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB),ensureContextNotesV105(env.DB)]);return{initialized:true,seeded:false,version:SCHEMA_VERSION,statements:0,fastPath:true,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}}const result=await ensureLegacySchema(env);await persistMarker(env.DB);const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB),ensureContextNotesV105(env.DB)]);return{...result,fastPath:false,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}})();
+  completedByBinding.set(env.DB,completed);
+  return completed;}
