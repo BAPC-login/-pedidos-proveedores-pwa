@@ -26,12 +26,12 @@ test('MCP protocol negotiates and lists only bounded read-only tools',async()=>{
  const {createServer}=await import('./server.mjs');
  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
- const api={products:async()=>({products:[{name:'QA Product'}]}),orders:async()=>({}),invoices:async()=>({}),statistics:async()=>({}),finance:async()=>({}),productInsights:async()=>({}),receptionQueue:async()=>({}),previewDraft:async()=>({previewOnly:true})};
+ const api={products:async()=>({products:[{name:'QA Product'}]}),orders:async()=>({}),invoices:async()=>({}),statistics:async()=>({}),finance:async()=>({}),productInsights:async()=>({}),receptionQueue:async()=>({}),compareSuppliers:async()=>({}),eventBudgets:async()=>({}),previewDraft:async()=>({previewOnly:true})};
  const server=createServer(api),client=new Client({name:'local-test',version:'1.0.0'});
  const [a,b]=InMemoryTransport.createLinkedPair();
  try{
   await server.connect(a);await client.connect(b);
-  const listed=await client.listTools();assert.equal(listed.tools.length,8);
+  const listed=await client.listTools();assert.equal(listed.tools.length,10);
   assert.ok(listed.tools.every(t=>t.annotations.readOnlyHint===true&&t.annotations.destructiveHint===false));
   const result=await client.callTool({name:'search_products',arguments:{q:'QA',limit:1}});assert.equal(result.isError,undefined);assert.match(result.content[0].text,/QA Product/);
  }finally{await client.close();await server.close()}
