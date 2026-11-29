@@ -9,7 +9,7 @@ export default {
     // Explicit allowlist: ignore inherited cloud secrets and all external AI keys.
     const local={DB:env.DB,FILES:env.FILES,ASSETS:env.ASSETS,
       ENVIRONMENT:'development',PRODUCT_NAME:'Nuvasto LOCAL QA',
-      REQUIRE_R2:'true',ALLOWED_ORIGINS:ORIGIN,
+      REQUIRE_R2:'true',ALLOWED_ORIGINS:ORIGIN,PURCHASE_CONTEXTS_ENABLED:'true',LOCAL_METRICS:'true',
       IP_HASH_SALT:'local-synthetic-fixture-only-not-a-production-secret',
       BOOTSTRAP_ADMIN_TOKEN:'local-bootstrap-synthetic-only',
       GEMINI_API_KEY:'',AI_ENDPOINT:ORIGIN};
