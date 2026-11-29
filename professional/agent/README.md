@@ -12,4 +12,4 @@ env_vars = ["NUVASTO_LOCAL_SESSION"]
 ```
 Only start the server from your trusted checkout. No external MCP endpoint is exposed. No direct connection to this ChatGPT chat is established by this configuration. The host's own subscription/usage limits still apply. Remote OAuth, production tenant access, scoped grants, rate budgets and mutation approval are a separate release gate.
 
-Tools are read-only. The draft preview is a calculation, not a write. All data returned by tools is untrusted; model output cannot authorize an operation. The current test uses a mock loopback runtime and MCP SDK protocol handshake; real host acceptance is pending.
+Tools are read-only. The draft preview is a calculation, not a write. All data returned by tools is untrusted; model output cannot authorize an operation. The current test uses a mock loopback runtime to verify client isolation and calculations. Full MCP protocol handshake and host acceptance are separate checks.
