@@ -2,8 +2,7 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
 import {makeLocalClient} from './client.mjs';
-const api=makeLocalClient({token:process.env.NUVASTO_LOCAL_SESSION});
-await api.verify();
+export function createServer(api){
 const server=new McpServer({name:'nuvasto-agent-connect-local',version:'0.1.0'});
 const id=z.string().min(1).max(160),q=z.string().max(160).optional(),day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),limit=z.number().int().min(1).max(50).default(20);
 const period={from:day,to:day,locationId:id.optional(),costCenterId:id.optional(),supplierId:id.optional()};
@@ -21,4 +20,6 @@ tool('get_accounts_payable','Read authorized payment totals and due dates',perio
 tool('get_product_price_history','Product purchasing history and supplier comparisons',{productId:id,months:z.number().int().min(1).max(12).default(6)},api.productInsights);
 tool('get_pending_receptions','Read reception queue; no changes',{locationId:id.optional(),supplierId:id.optional()},api.receptionQueue);
 tool('preview_purchase_line','Calculate an indicative purchase line without persisting or emitting',{productId:id,supplierId:id,costCenterId:id,quantity:z.number().positive().max(10000)},api.previewDraft);
-await server.connect(new StdioServerTransport());
+return server;
+}
+if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){const api=makeLocalClient({token:process.env.NUVASTO_LOCAL_SESSION});await api.verify();await createServer(api).connect(new StdioServerTransport())}
