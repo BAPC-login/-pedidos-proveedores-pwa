@@ -1,7 +1,7 @@
 import {$,state,beginViewRequestScope} from './app-core.js';
 
 const renderers=new Map();
-const preferredRenderers=new Map([['dashboard','renderDashboardV40']]);
+const preferredRenderers=new Map([['dashboard','renderDashboardV82'],['receiving','renderReceivingV41']]);
 let current={view:'dashboard',subview:'',depth:0};
 let scrollTimer=0,running=false,activeKey='',activePromise=null,pending=null;
 const key=route=>`${route.view}:${route.subview||'root'}`;

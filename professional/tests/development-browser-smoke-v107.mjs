@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { chromium, webkit, devices } from 'playwright';
+
+const base=String(process.env.NUVASTO_BASE_URL||'').replace(/\/$/,'');
+const email=String(process.env.NUVASTO_E2E_EMAIL||'');
+const password=String(process.env.NUVASTO_E2E_PASSWORD||'');
+assert.equal(new URL(base).hostname,'pedidos-pro-ai-dev.botreservasmultilocal.workers.dev','isolated DEV only');
+assert.equal(email,'e2e@nuvasto.dev');
+assert.ok(password);
+const health=await fetch(base+'/platform/health').then(r=>r.json());
+assert.equal(health.environment,'development');
+assert.equal(health.developmentEnvironment,true);
+for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit'],[chromium,{viewport:{width:1440,height:900}},'desktop Chromium']]){
+  const browser=await engine.launch({headless:true});
+  try{
+    const context=await browser.newContext(options);
+    const page=await context.newPage();
+    const faults=[];
+    page.on('pageerror',error=>faults.push(error.message));
+    page.on('console',message=>{if(/duplicate_route_owner|Ruta duplicada bloqueada/.test(message.text()))faults.push(message.text())});
+    await page.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
+    await page.locator('#loginEmail').waitFor({state:'visible',timeout:30000});
+    await page.locator('#loginEmail').fill(email);
+    await page.locator('#loginPassword').fill(password);
+    await page.locator('#loginForm button[type=submit]').click();
+    await page.locator('#appShell').waitFor({state:'visible',timeout:60000});
+    await page.locator('#v82DashboardContent .v82-kpis').first().waitFor({state:'visible',timeout:60000});
+    const owners=await page.evaluate(async()=>{const router=await import('/app-router.js');return router.registeredRouteOwners()});
+    assert.equal(owners.receiving,'renderReceivingV41');
+    assert.equal(owners.dashboard,'renderDashboardV82');
+    for(const view of ['orders','history','catalog','suppliers','finance','operations'])assert.ok(owners[view],'missing active route '+view);
+    assert.equal(await page.locator('#workspaceName').textContent(),'Nuvasto QA');
+    await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('receiving')});
+    await page.getByRole('heading',{name:'Bandeja de recepciones'}).waitFor({state:'visible',timeout:30000});
+    await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('dashboard')});
+    await page.locator('#v82DashboardContent .v82-kpis').first().waitFor({state:'visible',timeout:60000});
+    assert.deepEqual(faults,[],'browser runtime errors');
+    console.log('Authenticated browser smoke PASS: '+label);
+    await context.close();
+  }finally{await browser.close()}
+}
