@@ -27,8 +27,8 @@ assert.match(branding,/state\.organizationLogoUrl/,'company branding refresh mus
 assert.match(companyLogo,/refreshBranding\(true\)/,'legacy company logo save path must still refresh visible branding immediately');
 assert.match(core,/organizationLogoUrl/,'workspace state must retain the company logo');
 assert.match(core,/renderWorkspaceIdentity/,'showApp must render tenant identity rather than initials only');
-assert.match(core,/launch-exit/,'startup handoff must use a fade transition instead of instant hiding');
-assert.match(screenState,/launchOverlay/,'screen arbitration must preserve the launch overlay during fade-out');
+assert.match(core,/startup\.classList\.remove\('launch-exit'\);startup\.classList\.add\('hidden'\)/,'startup handoff must hide immediately instead of waiting for a fade timer');
+assert.match(screenState,/const visible=name===screen/,'screen arbitration must never preserve a launch overlay over an active session');
 assert.doesNotMatch(brandCss,/scale\(24\)/,'launch animation must never use the previous violent 24x zoom');
 assert.match(brandCss,/nuvastoLaunchFade/,'launch animation must end with a controlled fade');
 assert.match(brandCss,/1\.28s cubic-bezier\(\.16,1,\.3,1\)/,'launch motion must use the smoother cinematic timing');
