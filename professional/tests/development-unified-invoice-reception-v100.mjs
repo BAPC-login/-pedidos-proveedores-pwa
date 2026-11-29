@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import {assertLocalOnly} from './local-only-guard.mjs';
 
 const base=String(process.env.NUVASTO_BASE_URL||'').replace(/\/$/,'');
 const email=String(process.env.NUVASTO_E2E_EMAIL||'').trim();
 const password=String(process.env.NUVASTO_E2E_PASSWORD||'');
-assert.match(new URL(base).hostname,/^pedidos-pro-ai-dev\./,'invoice reception E2E is allowed on isolated DEV only');
+if(process.env.NUVASTO_LOCAL_ONLY==='1')await assertLocalOnly(base);
+else assert.equal(new URL(base).origin,'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev','invoice reception E2E is allowed on isolated DEV only');
 assert.equal(email,'e2e@nuvasto.dev','only reserved DEV QA identity can execute');
 assert.ok(password,'DEV QA password missing');
 let token='';
