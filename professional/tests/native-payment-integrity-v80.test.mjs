@@ -32,7 +32,7 @@ assert.match(currentCss,/design-system-native-v80\.css/,'current style entry mus
 assert.doesNotMatch(professional,/loadNativeDesignV80|design-system-native-v80\.css/,'professional runtime must not inject a second native design layer');
 assert.doesNotMatch(professional,/api\('\/api\/operations-bootstrap-v45/,'login must not fetch the complete procurement catalog');
 assert.match(professional,/import\('\.\/app-master-order\.js'\)/,'master code can prewarm without querying D1');
-assert.match(read('web/app-master-order.js'),/operations-bootstrap-v45/,'master data loads when the user opens it');
+assert.match(read('web/app-master-order.js'),/async function loadSources\(\)[\s\S]*?api\('\/api\/products'/,'master data loads on demand via cached endpoints');
 assert.match(nativeCss,/--ios-blue:#007aff/,'native design tokens must use system semantic colors');
 assert.match(nativeCss,/backdrop-filter:saturate\(180%\) blur\(28px\)/,'navigation chrome must use restrained glass');
 assert.match(nativeCss,/prefers-reduced-motion:reduce/,'motion must respect system accessibility');
