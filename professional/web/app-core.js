@@ -91,7 +91,7 @@ async function sessionStillValid(){
   return sessionValidationPromise;
 }
 function clearResponseCache(){cacheEpoch++;responseCache.clear();pendingRequests.clear()}
-function seedResponseCache(path,value){const cacheKey=cacheKeyFor(path);responseCache.set(cacheKey,{time:Date.now(),value});pendingRequests.delete(cacheKey);return value}
+function seedResponseCache(path,value){const cacheKey=cacheKeyFor(path);responseCache.set(cacheKey,{time:Date.now(),value});return value}
 function staleResponse(cacheKey){const cached=responseCache.get(cacheKey);if(!cached)return null;return Date.now()-cached.time<=STALE_FALLBACK_MAX_AGE?cached.value:null}
 
 async function networkRequest(path,options,method,cacheKey,stale,{background=false}={}){
@@ -143,7 +143,7 @@ async function networkRequest(path,options,method,cacheKey,stale,{background=fal
 
 function revalidateInBackground(path,options,method,cacheKey,stale){
   if(pendingRequests.has(cacheKey))return;
-  const request=networkRequest(path,{...options,fresh:true,persist:true,noStaleFallback:true},method,cacheKey,stale,{background:true}).catch(error=>{if(!error?.silent)console.warn('api_background_refresh_failed',path,error?.code||error?.message||error)}).finally(()=>pendingRequests.delete(cacheKey));
+  const request=networkRequest(path,{...options,fresh:true,persist:true,noStaleFallback:true},method,cacheKey,stale,{background:true}).catch(error=>{if(!error?.silent)console.warn('api_background_refresh_failed',path,error?.code||error?.message||error)}).finally(()=>{if(pendingRequests.get(cacheKey)===request)pendingRequests.delete(cacheKey)});
   pendingRequests.set(cacheKey,request);
 }
 
