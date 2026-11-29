@@ -20,7 +20,7 @@ assert.ok(!invoiceEntry.includes('initializeOrdersV30')&&!invoiceEntry.includes(
 assert.ok(bootstrap.includes("from './app-order-core.js'")&&bootstrap.includes('initializeOrderCore()')&&!bootstrap.includes('app-order-core-v15.js'),'only the semantic master-list entry may be active');
 assert.ok(orderCore.includes("import('./app-master-order.js')")&&orderCore.includes("target.id==='v30EditOrder'"),'new and edit order actions must converge on the same lazy master owner');
 assert.ok(!bootstrap.includes('initializeMasterV18')&&!bootstrap.includes("app-master-v18.js"),'legacy master-list DOM observer must stay out of bootstrap');
-assert.ok(runtime.includes("registerRouteRenderer('dashboard'")&&runtime.includes("registerRouteRenderer('operations'")&&runtime.includes('Estructura de compras'),'runtime must own clear navigation semantics');
+assert.ok(!runtime.includes("registerRouteRenderer('dashboard'")&&runtime.includes("registerRouteRenderer('operations'")&&runtime.includes('Estructura de compras'),'runtime must own operations without competing with canonical dashboard');
 assert.ok((mobile.match(/MutationObserver/g)||[]).length<=1&&mobile.includes("modalObserver.observe(body,{subtree:true,childList:true})"),'the only mobile observer must be modal-scoped');
 assert.ok(!mobile.includes('applyConfiguredMasterOrder')&&!mobile.includes('section.append(row)'),'mobile runtime must never reorder mounted quantity rows');
 assert.ok(mobile.includes('unit.tabIndex=-1')&&mobile.includes('supplier.tabIndex=-1'),'keyboard accessory traversal must skip order format and supplier selectors');
