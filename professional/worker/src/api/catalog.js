@@ -1,3 +1,4 @@
+import {readCatalog} from './catalog-read-v111.js';
 import {
   HttpError,
   ROLES,
@@ -304,57 +305,7 @@ export async function setProductCostCenters(request, env, actor, productId) {
 }
 
 export async function listProducts(env, actor, url) {
-  const query = String(url.searchParams.get('q') || '').trim();
-  const supplierId = String(url.searchParams.get('supplierId') || '');
-  const costCenterId = String(url.searchParams.get('costCenterId') || '');
-  // A joined row is not a product: never silently truncate supplier relations or products.
-  const MAX_CATALOG_RELATIONS=10000;
-  const relationQuery = env.DB.prepare(`
-    SELECT p.id, p.name, p.brand, p.variant, p.content_value, p.content_unit, p.base_unit, p.barcode, p.active,
-      c.id AS category_id, c.name AS category_name,
-      sp.id AS supplier_product_id, sp.supplier_id, sp.supplier_sku, sp.supplier_name, sp.order_unit,
-      sp.units_per_order_unit, sp.minimum_quantity, sp.quantity_multiple, sp.last_gross_unit_price,
-      s.name AS supplier_name_display
-    FROM products p
-    LEFT JOIN categories c ON c.id = p.category_id
-    LEFT JOIN supplier_products sp ON sp.product_id = p.id AND sp.active = 1 AND (? = '' OR sp.supplier_id = ?)
-    LEFT JOIN suppliers s ON s.id = sp.supplier_id
-    WHERE p.org_id = ?
-      AND (? = '' OR p.name LIKE '%' || ? || '%' OR p.brand LIKE '%' || ? || '%' OR p.barcode LIKE '%' || ? || '%')
-      AND (? = '' OR sp.supplier_id = ?)
-      AND (? = '' OR EXISTS (SELECT 1 FROM product_cost_centers pccf WHERE pccf.product_id = p.id AND pccf.cost_center_id = ?))
-    ORDER BY p.active DESC, c.sort_order, p.name COLLATE NOCASE, p.id, sp.id
-    LIMIT ?
-  `).bind(supplierId, supplierId, actor.orgId, query, query, query, query, supplierId, supplierId, costCenterId, costCenterId,MAX_CATALOG_RELATIONS+1).all();
-  const centerQuery = env.DB.prepare(`
-    SELECT pcc.product_id, cc.id, cc.location_id, cc.name, cc.code, l.name AS location_name
-    FROM product_cost_centers pcc
-    JOIN cost_centers cc ON cc.id = pcc.cost_center_id AND cc.active = 1
-    JOIN locations l ON l.id = cc.location_id
-    WHERE pcc.org_id = ?
-    ORDER BY l.name COLLATE NOCASE, cc.name COLLATE NOCASE
-  `).bind(actor.orgId).all();
-  const [result,centerRows]=await Promise.all([relationQuery,centerQuery]);
-  if(rows(result).length>MAX_CATALOG_RELATIONS)throw new HttpError(413,'El catálogo supera el límite seguro de carga completa. Contacta a soporte para habilitar paginación.','catalog_load_limit');
-  const map = new Map();
-  for (const row of rows(result)) {
-    if (!map.has(row.id)) map.set(row.id, {
-      id: row.id, name: row.name, brand: row.brand, variant: row.variant, categoryId: row.category_id, categoryName: row.category_name,
-      contentValue: Number(row.content_value || 0), contentUnit: row.content_unit, baseUnit: row.base_unit, barcode: row.barcode,
-      active: Boolean(row.active), suppliers: [], costCenters: []
-    });
-    if (row.supplier_product_id) map.get(row.id).suppliers.push({
-      id: row.supplier_product_id, supplierId: row.supplier_id, supplierName: row.supplier_name_display,
-      supplierSku: row.supplier_sku, supplierProductName: row.supplier_name, orderUnit: row.order_unit,
-      unitsPerOrderUnit: Number(row.units_per_order_unit || 1), minimumQuantity: Number(row.minimum_quantity || 0),
-      quantityMultiple: Number(row.quantity_multiple || 1), lastGrossUnitPrice: Number(row.last_gross_unit_price || 0)
-    });
-  }
-  for (const center of rows(centerRows)) {
-    const product = map.get(center.product_id);
-    if (product && locationAllowed(actor, center.location_id)) product.costCenters.push({id: center.id, locationId: center.location_id, locationName: center.location_name, name: center.name, code: center.code});
-  }
-  return [...map.values()];
+  return (await readCatalog(env,actor,url)).products;
 }
 
 export async function createProduct(request, env, actor) {
