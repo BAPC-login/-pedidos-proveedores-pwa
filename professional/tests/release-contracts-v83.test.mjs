@@ -51,7 +51,8 @@ assert.match(sw,/Promise\.all\(PRECACHE\.map/,'critical release assets must inst
 assert.match(sw,/precache_failed:/,'failed critical assets must abort activation instead of producing a mixed shell');
 assert.match(sw,/deleteStaleNuvastoCaches/,'activation must delete old Nuvasto generations');
 assert.doesNotMatch(sw,/PREVIOUS_CACHE_VERSION|LEGACY_CACHE_VERSION|PREVIOUS_VERSION/,'historical cache generations must not remain available');
-assert.match(sw,/client\.navigate\(client\.url\)/,'activated current worker must force open stale clients onto the current shell');
+assert.doesNotMatch(sw,/client\.navigate\(client\.url\)/,'activation must not interrupt login or unsaved work');
+assert.match(sw,/NUVASTO_SW_UPDATED/,'activation must notify clients of the new release');
 assert.match(sw,/safe-area-v95\.css/,'safe-area stylesheet remains part of the current shell');
 assert.match(sw,/app-navigation\.js/,'current navigation must be available offline');
 assert.match(sw,/app-suppliers\.js/,'current supplier workspace must be available offline');
