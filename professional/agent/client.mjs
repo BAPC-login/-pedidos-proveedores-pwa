@@ -1,3 +1,4 @@
+import {comparePurchaseOptions} from '../web/purchase-decision-v111.js';
 // Local lab only. The client exposes no generic HTTP tool and never accepts a host from an agent.
 const ORIGIN='http://127.0.0.1:8787';
 export function makeLocalClient({token,fetcher=fetch,expectedOrg='Nuvasto QA'}={}){
@@ -29,6 +30,12 @@ export function makeLocalClient({token,fetcher=fetch,expectedOrg='Nuvasto QA'}={
   finance:async args=>(await get('/api/dashboard/finance-v81',args)).finance,
   productInsights:async ({productId,months})=>(await get('/api/products/'+encodeURIComponent(productId)+'/insights',{months})).insights,
   receptionQueue:async args=>{const x=await get('/api/receptions/work-queue',args);return{orders:(x.orders||[]).slice(0,50).map(o=>({id:o.id,folio:o.folio,supplierName:o.supplierName,deliveryDate:o.deliveryDate,locationId:o.locationId,status:o.status,pendingQuantity:o.pendingQuantity})),truncated:(x.orders||[]).length>50}},
+  compareSuppliers:async ({productId,costCenterId,requiredUnits})=>{
+    const data=await get('/api/catalog/products',{productId,costCenterId,limit:1}),p=data.products[0];
+    if(!p?.active||!p.costCenters.some(c=>c.id===costCenterId))throw new Error('Product outside authorized center');
+    return{productId,requiredUnits,options:comparePurchaseOptions(p.suppliers,requiredUnits),warning:'Historical estimates; availability, freight and current quotations are not verified.'};
+  },
+  eventBudgets:async args=>get('/api/purchase-contexts',args),
   previewDraft:async ({productId,supplierId,quantity,costCenterId})=>{
     const data=await get('/api/catalog/products',{costCenterId,productId,limit:1});
     const p=data.products.find(p=>p.id===productId);
