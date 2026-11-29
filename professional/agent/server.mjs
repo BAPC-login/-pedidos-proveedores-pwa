@@ -20,6 +20,8 @@ tool('get_purchase_statistics','Signed invoiced purchases and distinct order ran
 tool('get_accounts_payable','Read authorized payment totals and due dates',period,api.finance);
 tool('get_product_price_history','Product purchasing history and supplier comparisons',{productId:id,months:z.number().int().min(1).max(12).default(6)},api.productInsights);
 tool('get_pending_receptions','Read reception queue; no changes',{locationId:id.optional(),supplierId:id.optional()},api.receptionQueue);
+tool('compare_suppliers','Compare cost of sufficient historical packs including minimums and multiples',{productId:id,costCenterId:id,requiredUnits:z.number().positive().max(10000000)},api.compareSuppliers);
+tool('get_event_budgets','List authorized purchase contexts and budget totals',{locationId:id.optional()},api.eventBudgets);
 tool('preview_purchase_line','Calculate an indicative purchase line without persisting or emitting',{productId:id,supplierId:id,costCenterId:id,quantity:z.number().positive().max(10000)},api.previewDraft);
 return server;
 }
