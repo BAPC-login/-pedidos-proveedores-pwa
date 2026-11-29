@@ -15,6 +15,7 @@ import {initializeReceivingPlusV44 as initializeReception} from './app-reception
 import {initializeRuntimeV57 as initializeRuntime} from './app-runtime.js';
 import {initializePaymentWorkflow} from './app-payment-workflow.js';
 import {initializeOrderWorkflow} from './app-order-workflow.js';
+import {initializeEventsV111} from './app-purchase-contexts-v111.js';
 import {initializeDashboardV82} from './app-dashboard-v82.js';
 import {initializeReconciliationV82} from './app-reconciliation-v82.js';
 import {initializeProfessionalV20 as initializePlatformControl} from './app-platform-control.js';
@@ -47,6 +48,7 @@ export function initializeProfessional(){
   initializeOrderWorkflow();
   initializeRuntime();
   initializeDashboardV82();
+  initializeEventsV111();
   initializeReconciliationV82();
   initializePlatformControl();
   warmMasterOrder();
