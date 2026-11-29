@@ -1,7 +1,7 @@
 import {navigationGroups} from './navigation-model-v112.js';
 import './app-session-bootstrap.js';
 import {CLIENT_RELEASE,OFFLINE_WARM_KEY} from './app-release.js';
-import {$,$,state,api,esc,toast,setBusy,setTheme,syncMutations,updateSyncChip,showAuth,showApp,logoutLocal,isAdmin} from './app-core.js';
+import {$,$$,state,api,esc,toast,setBusy,setTheme,syncMutations,updateSyncChip,showAuth,showApp,logoutLocal,isAdmin} from './app-core.js';
 import {openBootstrap,openOrder,openWorkspaceSwitcher,handleAction} from './app-actions.js';
 import {refreshBranding} from './app-branding.js';
 import {openInitialRoute,openRoute} from './app-navigation.js';
