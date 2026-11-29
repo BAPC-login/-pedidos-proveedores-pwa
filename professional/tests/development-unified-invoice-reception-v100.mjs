@@ -122,7 +122,7 @@ assert.ok(invoiceSearch.invoices.some(item=>item.id===invoice.invoice.id),'gener
 const unchanged=(await call('/api/invoices/'+encodeURIComponent(invoice.invoice.id)+'/price-impact')).impact;
 assert.equal(unchanged.lines.find(line=>line.productId===created.id)?.currentPrice,595,'internal context never modifies historical prices');
 const stats=(await call('/api/dashboard/analytics-v40?'+new URLSearchParams({from:invoiceDate,to:today,locationId:location.id,supplierId:supplier.id,costCenterId:center.id}))).analytics;
-assert.ok(stats.productOrderRank.some(item=>item.id===ordered.id&&item.orderCount>=1),'issued product is ranked');
+assert.ok(stats.productOrderRank.some(item=>item.id===ordered.id&&item.orderCount>=1),'issued product is ranked for Chile business date '+today+'; emitted '+String(detail.emittedAt||detail.createdAt||'unknown')+'; rank count '+stats.productOrderRank.length);
 assert.ok(stats.categoryOrderRank.length>0,'category frequency includes uncategorized products if applicable');
 assert.ok(stats.topSuppliers.some(item=>item.id===supplier.id&&item.spend>=total),'actual invoice contributes to supplier spend');
 assert.ok(stats.descriptive.count>=1&&stats.descriptive.maximum>=total,'descriptive invoice statistics use actual documents');
