@@ -50,7 +50,7 @@ function invoiceRow(item){
     '<td data-label="Proveedor">'+esc(item.supplierName||'—')+'</td>'+
     '<td data-label="Local">'+esc(item.locations||'—')+'</td>'+
     '<td data-label="Estado"><div class="v104-state-stack"><span>'+esc(documental)+'</span>'+statusChip(item.paymentStatus)+'</div></td>'+
-    '<td data-label="Total" class="v104-amount"><strong>'+money(item.grossTotal||0)+'</strong>'+
+    '<td data-label="Total" class="v104-amount"><strong>'+money(item.signedGrossTotal??item.grossTotal??0)+'</strong>'+
       (item.dueDate?'<small>Vence '+esc(date(item.dueDate))+'</small>':'')+'</td>'+
     '<td data-label="Acciones"><div class="v104-cell-actions"><button type="button" class="btn small" data-v104-prices="'+esc(item.id)+'">Variación</button>'+
     (['owner','admin','purchaser','receiver','finance'].includes(state.me?.user?.role)?'<button type="button" class="btn small" data-v105-invoice-context="'+esc(item.id)+'">Observación</button>':'')+(item.pdfKey?'<button type="button" class="btn small" data-v104-file="'+esc(item.id)+'">Factura</button>':'')+'</div></td></tr>';
@@ -86,7 +86,7 @@ export async function renderFinanceInvoicesV104(openLegacy){
       const data=await api('/api/finance/invoice-register?'+qp.toString(),{fresh:true,timeout:25000});
       if(serial!==querySerial||state.view!=='finance'||!$('#v104InvoiceRows'))return;
       lastData=data;$('#v104InvoiceRows').innerHTML=data.invoices?.length?data.invoices.map(invoiceRow).join(''):'<tr><td colspan="7" class="v104-empty">No se encontraron facturas para estos filtros.</td></tr>';
-      $('#v104Summary').textContent=data.total+' facturas · Total '+money(data.grossTotal||0);
+      $('#v104Summary').textContent=data.total+' documentos · Neto de notas de crédito y anulaciones '+money(data.grossTotal||0);
       $('#v104Pagination').innerHTML='<span>Página '+data.page+' de '+Math.max(1,Math.ceil(data.total/data.limit))+'</span>'+
         '<div><button type="button" class="btn small" id="v104Prev" '+(page<=1?'disabled':'')+'>Anterior</button>'+
         '<button type="button" class="btn small" id="v104Next" '+(!data.hasMore?'disabled':'')+'>Siguiente</button></div>';
