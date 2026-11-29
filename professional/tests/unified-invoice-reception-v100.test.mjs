@@ -14,7 +14,7 @@ assert.match(orders,/Ingresar factura \/ recepcionar/,'card primary CTA must ent
 assert.match(orders,/data-v32-order-share/,'card always provides share');
 assert.match(orders,/data-v32-order-preview/,'card always provides preview');
 assert.doesNotMatch(orders,/Control opcional ·/,'no approval/send/confirm workflow in menu');
-assert.doesNotMatch(detail,/actions\.push\('<button class="btn primary" id="v30Reception"/,'no duplicate reception CTA in detail');
+assert.equal((detail.match(/actions\.push\('<button class="btn primary" id="v30Reception"/g)||[]).length,1,'one explicit receipt CTA after invoice or without invoice');
 assert.match(detail,/NuvastoMultiInvoice\?\.open/,'detail invoice button uses current invoice queue');
 
 assert.match(review,/function supplierItems\(/,'invoice lines use full supplier catalog');
