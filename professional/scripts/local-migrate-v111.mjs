@@ -1,0 +1,10 @@
+import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {assertLocalOnly,LOCAL_ORIGIN} from '../tests/local-only-guard.mjs';
+await assertLocalOnly(LOCAL_ORIGIN);
+const config=readFileSync('wrangler.local.toml','utf8');
+if(!config.includes('name = "nuvasto-pedidos-local-only"')||!config.includes('database_id = "00000000-0000-4000-8000-000000000109"')||/remote\s*=\s*true|account_id\s*=/.test(config))throw new Error('Refusing non-local config');
+const env={...process.env,WRANGLER_SEND_METRICS:'false'};
+for(const key of Object.keys(env))if(/^(CLOUDFLARE_|CF_API_|GEMINI_)/.test(key))delete env[key];
+const result=spawnSync('npx',['--yes','wrangler@4.114.0','d1','execute','nuvasto-local-only','--config','wrangler.local.toml','--local','--persist-to','.wrangler/local-only','--file','migrations/0015_purchase_contexts.sql'],{stdio:'inherit',env});
+if(result.status!==0)process.exit(result.status||1);
