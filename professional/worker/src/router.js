@@ -7,6 +7,7 @@ import {authenticate,writeAudit} from './auth.js';
 import {beginPasskeyLogin,beginPasskeyRegistration,finishPasskeyLogin,finishPasskeyRegistration,listPasskeys,revokePasskey} from './api/passkeys.js';
 import {HttpError,corsHeaders,errorResponse,monthKey,nowIso,ok,planFor,sanitizeFileName,securityHeaders,uuid} from './core.js';
 import {enforceSessionIdlePolicy,filterActiveSessionsResponse} from './session-policy-v87.js';
+import {listContexts,createContext,linkContext} from './api/purchase-contexts-v111.js';
 import {readCatalog} from './api/catalog-read-v111.js';
 import {ensureSchema} from './schema.js';
 import {resolveDomain} from './routes/index.js';
@@ -34,12 +35,21 @@ export default{async fetch(request,env,ctx){const startedAt=Date.now(),url=new U
   if(method==='POST'&&path==='/api/auth/passkeys/register/options'){const actor=await authenticate(request,env);return decorate(ok(await beginPasskeyRegistration(request,env,actor),request,env),request,env,startedAt,'auth-passkey')}
   if(method==='POST'&&path==='/api/auth/passkeys/register/verify'){const actor=await authenticate(request,env);return decorate(ok({passkey:await finishPasskeyRegistration(request,env,actor)},request,env),request,env,startedAt,'auth-passkey')}
   const passkeyDelete=path.match(/^\/api\/auth\/passkeys\/([^/]+)$/);if(method==='DELETE'&&passkeyDelete){const actor=await authenticate(request,env);return decorate(ok(await revokePasskey(request,env,actor,decodeURIComponent(passkeyDelete[1])),request,env),request,env,startedAt,'auth-passkey')}
+  if(path==='/api/purchase-contexts'||/^\/api\/purchase-contexts\/[^/]+\/links$/.test(path)){
+    if(String(env.PURCHASE_CONTEXTS_ENABLED||'')!=='true')throw new HttpError(404,'Módulo no habilitado','not_found');
+    await ensureSchema(env);const actor=await authenticate(request,env);
+    if(path==='/api/purchase-contexts'&&method==='GET')return decorate(ok(await listContexts(env,actor,url),request,env),request,env,startedAt,'purchase-contexts');
+    if(path==='/api/purchase-contexts'&&method==='POST')return decorate(ok({context:await createContext(request,env,actor)},request,env),request,env,startedAt,'purchase-contexts');
+    if(method==='POST'&&path.endsWith('/links'))return decorate(ok(await linkContext(request,env,actor,decodeURIComponent(path.split('/')[3])),request,env),request,env,startedAt,'purchase-contexts');
+    throw new HttpError(405,'Método no disponible','method_not_allowed');
+  }
   if(method==='GET'&&path==='/api/catalog/products'){await ensureSchema(env);const actor=await authenticate(request,env);return decorate(ok(await readCatalog(env,actor,url,{paged:true}),request,env),request,env,startedAt,'catalog-page')}
   if(method==='GET'&&(path==='/api/operations-bootstrap-v45'||path==='/api/operations-bootstrap-v43'))return decorate(ok(await operationsBootstrap(request,env,ctx),request,env),request,env,startedAt,'bootstrap');
   if(method==='GET'&&path==='/api/screen-bootstrap-v52')return decorate(ok(await screenBootstrap(request,env,ctx,url.searchParams.get('screen')||''),request,env),request,env,startedAt,'screen-bootstrap');
   if(method==='POST'&&path==='/api/files/direct-v45'){const actor=await authenticate(request,env);return decorate(ok({file:await directR2Upload(request,env,actor,url)},request,env),request,env,startedAt,'storage')}
   const route=resolveDomain(path,method),worker=implementations[route.implementation]||coreWorker;
   let response=await worker.fetch(request,env,ctx);
+  if(method==='GET'&&path==='/api/me'&&response.ok){const body=await response.clone().json();response=ok({...body,features:{...(body.features||{}),purchaseContexts:String(env.PURCHASE_CONTEXTS_ENABLED||'')==='true'}},request,env)}
   if(method==='GET'&&path==='/api/sessions')response=await filterActiveSessionsResponse(response);
   if(path==='/health'&&response.ok){const body=await response.clone().json().catch(()=>null);if(body)return decorate(ok(canonicalHealth(env,body),request,env),request,env,startedAt,route.layer)}
   return decorate(response,request,env,startedAt,route.layer)
