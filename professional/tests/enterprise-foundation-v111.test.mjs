@@ -1,3 +1,4 @@
+import {comparePurchaseOptions} from '../web/purchase-decision-v111.js';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
@@ -85,5 +86,7 @@ assert.equal(identityOf({organization:{id:'a'},user:{id:'u'}}).orgId,'a');
 assert.deepEqual(replayable([{id:'a',orgId:'a',userId:'u'},{id:'b',orgId:'b',userId:'u'},{id:'legacy'},{id:'c',orgId:'a',userId:'other'}],{orgId:'a',userId:'u'}).map(x=>x.id),['a']);
 assert.equal(queryMetrics('x',performance.now(),[{meta:{rows_read:12,rows_written:0}},{meta:{rows_read:20,rows_written:2}}]).rowsRead,32);
 assert.equal(queryMetrics('x',performance.now(),[{}]).rowsRead,null,'missing instrumentation is not zero reads');
+const choices=comparePurchaseOptions([{id:'a',supplierName:'A',unitsPerOrderUnit:6,minimumQuantity:2,quantityMultiple:1,lastGrossUnitPrice:100},{id:'b',supplierName:'B',unitsPerOrderUnit:10,minimumQuantity:0,quantityMultiple:1,lastGrossUnitPrice:110},{id:'c',supplierName:'C',unitsPerOrderUnit:1,quantityMultiple:1,lastGrossUnitPrice:0}],11);
+assert.equal(choices[0].estimatedGross,1200);assert.equal(choices[0].physicalUnits,12);assert.equal(choices[2].estimatedGross,null);
 db.close();
 console.log('v111: 1100 products/2200 relationships, tenant scope, signed analytics, event budgets, offline isolation and metrics PASS');
