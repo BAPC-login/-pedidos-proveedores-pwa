@@ -43,7 +43,8 @@ assert.match(sw,/importScripts\('\.\/sw-release\.js'\)/,'service worker must con
 assert.match(sw,/deleteStaleNuvastoCaches/,'activation must delete stale Nuvasto caches');
 assert.match(sw,/key\.startsWith\('nuvasto-'\).*key!==CACHE_VERSION.*key!==DATA_CACHE/s,'only the current shell and current data cache may survive activation');
 assert.doesNotMatch(sw,/PREVIOUS_CACHE_VERSION|LEGACY_CACHE_VERSION|PREVIOUS_VERSION/,'old cache generations must not be retained or referenced');
-assert.match(sw,/client\.navigate\(client\.url\)/,'activated releases must replace already-open stale clients');
+assert.doesNotMatch(sw,/client\.navigate\(client\.url\)/,'activation must not interrupt login or unsaved work');
+assert.match(sw,/NUVASTO_SW_UPDATED/,'activation must notify clients of the new release');
 assert.match(sw,/Promise\.all\(PRECACHE\.map/,'current shell installation must remain atomic');
 assert.match(sw,/app-release-guard\.js/,'release guard must be available offline with the current shell');
 
