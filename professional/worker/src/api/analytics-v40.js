@@ -1,4 +1,5 @@
-import {nowIso} from '../core.js';
+import {nowIso,HttpError} from '../core.js';
+import {invoiceVisibility,signedSql} from './finance-scope-v111.js';
 
 const rows=result=>result?.results||[];
 const number=value=>Number(value||0);
@@ -28,13 +29,14 @@ function recommendations(analytics){const list=[],m=analytics.metrics;if(!m.invo
 export async function getDashboardAnalyticsV40(env,actor,url){
   const months=Math.max(1,Math.min(24,Math.round(number(url.searchParams.get('months'))||6)));
   const today=businessDate(),fromDate=dateOnly(url.searchParams.get('from'))||startForMonths(months,today),toDate=dateOnly(url.searchParams.get('to'))||today;
+  if(!Number.isFinite(Date.parse(fromDate+'T00:00:00Z'))||!Number.isFinite(Date.parse(toDate+'T00:00:00Z'))||fromDate>toDate||Date.parse(toDate)-Date.parse(fromDate)>731*86400000)throw new HttpError(400,'Rango de fechas inválido o superior a 24 meses','invalid_date_range');
   const orderWindow=businessDateWindow(fromDate,toDate);
   const locationId=String(url.searchParams.get('locationId')||''),supplierId=String(url.searchParams.get('supplierId')||''),costCenterId=String(url.searchParams.get('costCenterId')||''),categoryId=String(url.searchParams.get('categoryId')||'');
 
   const scope=Array.isArray(actor.locationScope)?actor.locationScope.filter(Boolean):[];
   const unrestricted=scope.includes('*'),scopeParams=unrestricted?[]:scope;
   const orderScope=unrestricted?'1=1':scope.length?`o.location_id IN (${scope.map(()=>'?').join(',')})`:'1=0';
-  const invoiceScope=unrestricted?'1=1':scope.length?`EXISTS(SELECT 1 FROM invoice_location_links sc WHERE sc.invoice_id=i.id AND sc.org_id=i.org_id AND sc.location_id IN (${scope.map(()=>'?').join(',')}))`:'1=0';
+  const visibility=invoiceVisibility(actor),invoiceScope=visibility.where;
   // Count distinct issued orders, never add unlike physical units across categories.
   const rankBase=` FROM orders o JOIN order_items oi ON oi.order_id=o.id
     JOIN products p ON p.id=oi.product_id AND p.org_id=o.org_id
@@ -56,7 +58,7 @@ export async function getDashboardAnalyticsV40(env,actor,url){
       AND (?='' OR EXISTS(SELECT 1 FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=o.id AND p.category_id=?))
       AND ${orderScope}
     ORDER BY activity_date`;
-  const invoiceSql=`SELECT DISTINCT i.id,i.invoice_date AS activity_date,i.gross_total,i.supplier_id,s.name AS supplier_name
+  const invoiceSql=`SELECT DISTINCT i.id,i.invoice_date AS activity_date,${signedSql('i.document_type','i.gross_total')} AS gross_total,i.document_type,i.supplier_id,s.name AS supplier_name
     FROM invoices i JOIN suppliers s ON s.id=i.supplier_id
     WHERE i.org_id=? AND i.status!='void' AND date(i.invoice_date) BETWEEN date(?) AND date(?)
       AND (?='' OR i.supplier_id=?)
@@ -65,14 +67,14 @@ export async function getDashboardAnalyticsV40(env,actor,url){
       AND (?='' OR EXISTS(SELECT 1 FROM invoice_lines il JOIN products p ON p.id=il.product_id WHERE il.invoice_id=i.id AND p.category_id=?))
       AND ${invoiceScope}
     ORDER BY i.invoice_date`;
-  const categorySql=`SELECT COALESCE(c.name,'Sin categoría') AS name,COALESCE(SUM(il.gross_line_total),0) AS spend
+  const categorySql=`SELECT COALESCE(c.name,'Sin categoría') AS name,COALESCE(SUM(${signedSql('i.document_type','il.gross_line_total')}),0) AS spend
     FROM invoice_lines il JOIN invoices i ON i.id=il.invoice_id LEFT JOIN products p ON p.id=il.product_id LEFT JOIN categories c ON c.id=p.category_id
     WHERE i.org_id=? AND i.status!='void' AND date(i.invoice_date) BETWEEN date(?) AND date(?) AND (?='' OR i.supplier_id=?)
       AND (?='' OR EXISTS(SELECT 1 FROM invoice_order_links iol_location JOIN orders o_location ON o_location.id=iol_location.order_id WHERE iol_location.invoice_id=i.id AND o_location.location_id=?))
       AND (?='' OR EXISTS(SELECT 1 FROM invoice_order_links iol JOIN order_cost_centers occ ON occ.order_id=iol.order_id WHERE iol.invoice_id=i.id AND occ.cost_center_id=?))
       AND (?='' OR p.category_id=?) AND ${invoiceScope} GROUP BY COALESCE(c.name,'Sin categoría') ORDER BY spend DESC LIMIT 12`;
-  const centerSql=`SELECT COALESCE(cc.name,'Sin centro') AS name,COALESCE(SUM(i.gross_total),0) AS spend,COUNT(DISTINCT i.id) AS documents
-    FROM invoices i JOIN invoice_order_links iol ON iol.invoice_id=i.id JOIN order_cost_centers occ ON occ.order_id=iol.order_id JOIN cost_centers cc ON cc.id=occ.cost_center_id
+  const centerSql=`SELECT COALESCE(cc.name,'Sin centro') AS name,COALESCE(SUM(${signedSql('i.document_type','i.gross_total')}),0) AS spend,COUNT(DISTINCT i.id) AS documents
+    FROM invoices i JOIN (SELECT DISTINCT io.org_id,io.invoice_id,oc.cost_center_id FROM invoice_order_links io JOIN order_cost_centers oc ON oc.order_id=io.order_id AND oc.org_id=io.org_id) occ ON occ.invoice_id=i.id AND occ.org_id=i.org_id JOIN cost_centers cc ON cc.id=occ.cost_center_id AND cc.org_id=i.org_id
     WHERE i.org_id=? AND i.status!='void' AND date(i.invoice_date) BETWEEN date(?) AND date(?) AND (?='' OR i.supplier_id=?)
       AND (?='' OR EXISTS(SELECT 1 FROM invoice_order_links iol_location JOIN orders o_location ON o_location.id=iol_location.order_id WHERE iol_location.invoice_id=i.id AND o_location.location_id=?))
       AND (?='' OR cc.id=?) AND (?='' OR EXISTS(SELECT 1 FROM invoice_lines il JOIN products p ON p.id=il.product_id WHERE il.invoice_id=i.id AND p.category_id=?))
@@ -80,22 +82,22 @@ export async function getDashboardAnalyticsV40(env,actor,url){
 
   const [orderResult,invoiceResult,categoryResult,centerResult,priceResult,productRankResult,categoryRankResult]=await Promise.all([
     env.DB.prepare(orderSql).bind(actor.orgId,orderWindow.start,orderWindow.end,locationId,locationId,supplierId,supplierId,costCenterId,costCenterId,categoryId,categoryId,...scopeParams).all(),
-    env.DB.prepare(invoiceSql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...scopeParams).all(),
-    env.DB.prepare(categorySql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...scopeParams).all(),
-    env.DB.prepare(centerSql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...scopeParams).all(),
+    env.DB.prepare(invoiceSql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...visibility.params).all(),
+    env.DB.prepare(categorySql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...visibility.params).all(),
+    env.DB.prepare(centerSql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...visibility.params).all(),
     env.DB.prepare('SELECT COUNT(*) AS total FROM supplier_products WHERE org_id=? AND active=1 AND last_gross_unit_price<=0').bind(actor.orgId).first(),
     env.DB.prepare(productRankSql).bind(...rankArgs).all(),
     env.DB.prepare(categoryRankSql).bind(...rankArgs).all()
   ]);
 
-  const orders=[...new Map(rows(orderResult).map(row=>[row.id,row])).values()],invoices=rows(invoiceResult),invoiceValues=invoices.map(item=>number(item.gross_total)).filter(value=>value>0),orderValues=orders.map(item=>number(item.gross_total)).filter(value=>value>0);
+  const orders=[...new Map(rows(orderResult).map(row=>[row.id,row])).values()],invoices=rows(invoiceResult),invoiceValues=invoices.map(item=>number(item.gross_total)).filter(value=>value>0),netInvoiceValues=invoices.map(item=>number(item.gross_total)),orderValues=orders.map(item=>number(item.gross_total)).filter(value=>value>0);
   const pendingStates=new Set(['requested','approved','sent','confirmed','partially_received']),pending=orders.filter(item=>pendingStates.has(item.status)).length,received=orders.filter(item=>['received','reconciled','closed'].includes(item.status)).length,cancelled=orders.filter(item=>item.status==='cancelled').length;
   const statusMap=new Map();for(const order of orders)statusMap.set(order.status,(statusMap.get(order.status)||0)+1);
   const supplierMap=new Map();for(const item of invoices){const current=supplierMap.get(item.supplier_id)||{id:item.supplier_id,name:item.supplier_name,spend:0,documents:0};current.spend+=number(item.gross_total);current.documents++;supplierMap.set(item.supplier_id,current)}
   const supplierTotal=[...supplierMap.values()].reduce((sum,item)=>sum+item.spend,0),topSuppliers=[...supplierMap.values()].sort((a,b)=>b.spend-a.spend).slice(0,10).map(item=>({...item,share:supplierTotal?item.spend/supplierTotal:0}));
   const series=monthsBetween(fromDate,toDate),monthMap=new Map(series.map(month=>[month,{month,orders:0,spend:0,estimatedSpend:0}]));for(const order of orders){const month=order.activity_date?businessDate(order.activity_date).slice(0,7):'',item=monthMap.get(month);if(item){item.orders++;item.estimatedSpend+=number(order.gross_total)}}for(const invoice of invoices){const item=monthMap.get(String(invoice.activity_date||'').slice(0,7));if(item)item.spend+=number(invoice.gross_total)}
-  const spend=invoiceValues.reduce((sum,value)=>sum+value,0),estimatedSpend=orderValues.reduce((sum,value)=>sum+value,0),average=mean(invoiceValues),std=deviation(invoiceValues),monthly=[...monthMap.values()];
+  const spend=netInvoiceValues.reduce((sum,value)=>sum+value,0),estimatedSpend=orderValues.reduce((sum,value)=>sum+value,0),average=mean(invoiceValues),std=deviation(invoiceValues),monthly=[...monthMap.values()];
   const previous=monthly.at(-2)?.spend||0,current=monthly.at(-1)?.spend||0;
-  const analytics={generatedAt:nowIso(),filters:{months,fromDate,toDate,locationId,supplierId,costCenterId,categoryId},metrics:{orders:orders.length,pending,received,cancelled,invoiceCount:invoices.length,spend,estimatedSpend,averageOrder:round(mean(orderValues)),averageInvoice:round(average),pendingRate:orders.length?pending/orders.length:0,cancelledRate:orders.length?cancelled/orders.length:0,completionRate:orders.length?received/orders.length:0,suppliersUsed:supplierMap.size,monthDeltaPct:previous?round((current/previous-1)*100,1):0},descriptive:{count:invoiceValues.length,mean:round(average),median:round(median(invoiceValues)),minimum:invoiceValues.length?Math.min(...invoiceValues):0,maximum:invoiceValues.length?Math.max(...invoiceValues):0,standardDeviation:round(std),coefficientOfVariation:average?round(std/average,3):0},statusBreakdown:[...statusMap].map(([status,total])=>({status,total})),monthly,topSuppliers,productOrderRank:rows(productRankResult).map(item=>({id:item.id,name:item.name,orderCount:number(item.order_count)})),categoryOrderRank:rows(categoryRankResult).map(item=>({id:item.id,name:item.name,orderCount:number(item.order_count)})),categorySpend:rows(categoryResult).map(item=>({category:item.name,spend:number(item.spend)})),costCenterSpend:rows(centerResult).map(item=>({name:item.name,spend:number(item.spend),documents:number(item.documents)})),dataQuality:{productsWithoutPrice:number(priceResult?.total)}};
+  const analytics={generatedAt:nowIso(),filters:{months,fromDate,toDate,locationId,supplierId,costCenterId,categoryId},metrics:{orders:orders.length,pending,received,cancelled,invoiceCount:invoices.length,spend,estimatedSpend,averageOrder:round(mean(orderValues)),averageInvoice:round(average),pendingRate:orders.length?pending/orders.length:0,cancelledRate:orders.length?cancelled/orders.length:0,completionRate:orders.length?received/orders.length:0,suppliersUsed:supplierMap.size,monthDeltaPct:previous?round((current/previous-1)*100,1):0},descriptive:{count:invoiceValues.length,mean:round(average),median:round(median(invoiceValues)),minimum:invoiceValues.length?Math.min(...invoiceValues):0,maximum:invoiceValues.length?Math.max(...invoiceValues):0,standardDeviation:round(std),coefficientOfVariation:average?round(std/average,3):0},statusBreakdown:[...statusMap].map(([status,total])=>({status,total})),monthly,topSuppliers,productOrderRank:rows(productRankResult).map(item=>({id:item.id,name:item.name,orderCount:number(item.order_count)})),categoryOrderRank:rows(categoryRankResult).map(item=>({id:item.id,name:item.name,orderCount:number(item.order_count)})),spendBasis:'signed_documents',costCenterSpendBasis:'associated_documents_non_additive',categorySpend:rows(categoryResult).map(item=>({category:item.name,spend:number(item.spend)})),costCenterSpend:rows(centerResult).map(item=>({name:item.name,spend:number(item.spend),documents:number(item.documents)})),dataQuality:{productsWithoutPrice:number(priceResult?.total)}};
   analytics.recommendations=recommendations(analytics);return analytics;
 }
