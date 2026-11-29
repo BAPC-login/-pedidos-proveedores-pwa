@@ -11,7 +11,8 @@ export function receptionPrefill(item,comparison=null,hasLinkedInvoice=false){
   const rawUnits=positive(comparison?.invoiced);
   const pack=positive(item.unitsPerOrderUnit)||1;
   // Sin línea vinculada no se interpreta una cifra cero como entrega ausente.
-  if(!hasLinkedInvoice||!comparison||rawUnits<=0)return{quantity:pending,source:'pedido',pending,invoiceQuantity:null};
+  if(!hasLinkedInvoice)return{quantity:pending,source:'pedido',pending,invoiceQuantity:null};
+  if(!comparison||rawUnits<=0)return{quantity:0,source:'sin_coincidencia',pending,invoiceQuantity:null};
   const billedOrderUnits=rawUnits/pack;
   const available=positive(billedOrderUnits-positive(item.quantityReceived));
   return{quantity:roundQty(Math.min(pending,available)),source:'factura',pending,invoiceQuantity:roundQty(billedOrderUnits)};
@@ -40,11 +41,11 @@ export function renderCompactReception(items,comparisonItems=[],hasLinkedInvoice
       const description=escapeHtml(item.description||'Producto');
       const key='v96ReceptionExtra'+index;
       const source=suggested.source==='factura'
-        ?'Factura: '+suggested.invoiceQuantity+' '+unit+' · pendiente '+suggested.pending
-        :'Pedido: '+suggested.pending+' '+unit+' pendientes'+(hasLinkedInvoice?' · sin coincidencia facturada':'');
+        ?'Factura: '+suggested.invoiceQuantity+' '+unit+' · pendiente '+suggested.pending+' · recomendado '+suggested.quantity
+        :suggested.source==='sin_coincidencia'?'Sin coincidencia facturada · recomendado 0 · pendiente '+suggested.pending:'Pedido: '+suggested.pending+' '+unit+' pendientes';
       return '<article class="v96-reception-row" data-reception-line="'+escapeHtml(item.id)+'" data-pending="'+suggested.pending+'">'
         +'<div class="v96-reception-product"><strong class="v96-reception-name">'+description+'</strong><small>'+source+'</small></div>'
-        +'<label class="field v96-reception-quantity"><span>Recibido</span><input name="accepted" aria-label="Cantidad recibida de '+description+'" type="number" inputmode="decimal" min="0" step="0.001" value="'+suggested.quantity+'" required></label>'
+        +'<label class="field v96-reception-quantity"><span>Recibido real</span><input name="accepted" aria-label="Cantidad recibida de '+description+'" type="number" inputmode="decimal" min="0" step="0.001" value="'+suggested.quantity+'" required></label>'
         +'<button type="button" class="v96-reception-toggle" data-v96-reception-toggle aria-expanded="false" aria-controls="'+key+'" aria-label="Desplegar incidencias y detalles de '+description+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>'
         +'<div class="v96-reception-extra" id="'+key+'" hidden>'
         +'<label class="field"><span>Incidencia</span><select name="qualityType">'+incidentOptions.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></label>'
