@@ -1,3 +1,4 @@
+import {noInvoiceArchiveSql,archiveDeadlineSql} from './order-archive-v112.js';
 import {
   HttpError,
   ROLES,
@@ -130,6 +131,8 @@ export async function listOrders(env, actor, url) {
   return rows(result).filter(order => locationAllowed(actor, order.location_id)).map(order => ({
     id: order.id,
     folio: order.folio,
+    batchId:order.batch_id||'',
+    archiveReason:order.archive_reason||'',archiveDeadline:order.archive_deadline||'',
     status: order.status,
     supplierId: order.supplier_id,
     supplierName: order.supplier_name,
@@ -154,7 +157,7 @@ export async function listOrders(env, actor, url) {
 
 export async function getOrder(env, actor, orderId) {
   const order = await env.DB.prepare(`
-    SELECT o.*, s.name AS supplier_name, l.name AS location_name,
+    SELECT o.*, CASE WHEN ${noInvoiceArchiveSql()} THEN 'invoice_timeout' ELSE '' END AS archive_reason,${archiveDeadlineSql()} AS archive_deadline, s.name AS supplier_name, l.name AS location_name,
       cc.id AS cost_center_id, cc.name AS cost_center_name,
       requester.display_name AS requested_by_name, approver.display_name AS approved_by_name
     FROM orders o
