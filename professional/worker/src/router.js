@@ -7,6 +7,8 @@ import {authenticate,writeAudit} from './auth.js';
 import {beginPasskeyLogin,beginPasskeyRegistration,finishPasskeyLogin,finishPasskeyRegistration,listPasskeys,revokePasskey} from './api/passkeys.js';
 import {HttpError,corsHeaders,errorResponse,monthKey,nowIso,ok,planFor,sanitizeFileName,securityHeaders,uuid} from './core.js';
 import {enforceSessionIdlePolicy,filterActiveSessionsResponse} from './session-policy-v87.js';
+import {readCatalog} from './api/catalog-read-v111.js';
+import {ensureSchema} from './schema.js';
 import {resolveDomain} from './routes/index.js';
 
 const VERSION='78';
@@ -32,6 +34,7 @@ export default{async fetch(request,env,ctx){const startedAt=Date.now(),url=new U
   if(method==='POST'&&path==='/api/auth/passkeys/register/options'){const actor=await authenticate(request,env);return decorate(ok(await beginPasskeyRegistration(request,env,actor),request,env),request,env,startedAt,'auth-passkey')}
   if(method==='POST'&&path==='/api/auth/passkeys/register/verify'){const actor=await authenticate(request,env);return decorate(ok({passkey:await finishPasskeyRegistration(request,env,actor)},request,env),request,env,startedAt,'auth-passkey')}
   const passkeyDelete=path.match(/^\/api\/auth\/passkeys\/([^/]+)$/);if(method==='DELETE'&&passkeyDelete){const actor=await authenticate(request,env);return decorate(ok(await revokePasskey(request,env,actor,decodeURIComponent(passkeyDelete[1])),request,env),request,env,startedAt,'auth-passkey')}
+  if(method==='GET'&&path==='/api/catalog/products'){await ensureSchema(env);const actor=await authenticate(request,env);return decorate(ok(await readCatalog(env,actor,url,{paged:true}),request,env),request,env,startedAt,'catalog-page')}
   if(method==='GET'&&(path==='/api/operations-bootstrap-v45'||path==='/api/operations-bootstrap-v43'))return decorate(ok(await operationsBootstrap(request,env,ctx),request,env),request,env,startedAt,'bootstrap');
   if(method==='GET'&&path==='/api/screen-bootstrap-v52')return decorate(ok(await screenBootstrap(request,env,ctx,url.searchParams.get('screen')||''),request,env),request,env,startedAt,'screen-bootstrap');
   if(method==='POST'&&path==='/api/files/direct-v45'){const actor=await authenticate(request,env);return decorate(ok({file:await directR2Upload(request,env,actor,url)},request,env),request,env,startedAt,'storage')}
