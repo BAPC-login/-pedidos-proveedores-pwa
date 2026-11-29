@@ -1,5 +1,6 @@
 import {$,$$,esc,state,api,money,date,toast} from './app-core.js';
 import {openModal,closeModal} from './app-modal.js';
+import {assignPurchaseContext} from './app-purchase-contexts-v111.js';
 import {editProcurementContext} from './app-procurement-context-v105.js';
 import {previewDocument} from './app-file-actions.js';
 import {openRoute} from './app-router-v14.js';
@@ -53,7 +54,7 @@ function invoiceRow(item){
     '<td data-label="Total" class="v104-amount"><strong>'+money(item.signedGrossTotal??item.grossTotal??0)+'</strong>'+
       (item.dueDate?'<small>Vence '+esc(date(item.dueDate))+'</small>':'')+'</td>'+
     '<td data-label="Acciones"><div class="v104-cell-actions"><button type="button" class="btn small" data-v104-prices="'+esc(item.id)+'">Variación</button>'+
-    (['owner','admin','purchaser','receiver','finance'].includes(state.me?.user?.role)?'<button type="button" class="btn small" data-v105-invoice-context="'+esc(item.id)+'">Observación</button>':'')+(item.pdfKey?'<button type="button" class="btn small" data-v104-file="'+esc(item.id)+'">Factura</button>':'')+'</div></td></tr>';
+    (['owner','admin','purchaser','receiver','finance'].includes(state.me?.user?.role)?'<button type="button" class="btn small" data-v105-invoice-context="'+esc(item.id)+'">Observación</button>':'')+(state.me?.features?.purchaseContexts===true&&['owner','admin','finance'].includes(state.me?.user?.role)?'<button type="button" class="btn small" data-v111-invoice-event="'+esc(item.id)+'">Vincular evento</button>':'')+(item.pdfKey?'<button type="button" class="btn small" data-v104-file="'+esc(item.id)+'">Factura</button>':'')+'</div></td></tr>';
 }
 export async function renderFinanceInvoicesV104(openLegacy){
   markNav();
@@ -76,7 +77,8 @@ export async function renderFinanceInvoicesV104(openLegacy){
   function bindRowActions(items){
     const map=new Map(items.map(i=>[String(i.id),i]));
     $$('[data-v105-invoice-context]').forEach(button=>button.onclick=()=>{const item=map.get(button.dataset.v105InvoiceContext);if(item)editProcurementContext('invoice',item.id,'Factura '+item.invoiceNumber,load).catch(error=>toast(error.message,'error'))});
-    $$('[data-v104-prices]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await openInvoicePriceImpactV104(button.dataset.v104Prices)}catch(error){toast(error.message,'error')}finally{if(button.isConnected)button.disabled=false}});
+    $('[data-v111-invoice-event]').forEach(button=>button.onclick=()=>assignPurchaseContext('invoice',button.dataset.v111InvoiceEvent,'',load).catch(error=>toast(error.message,'error')));
+    $('[data-v104-prices]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await openInvoicePriceImpactV104(button.dataset.v104Prices)}catch(error){toast(error.message,'error')}finally{if(button.isConnected)button.disabled=false}});
     $$('[data-v104-file]').forEach(button=>button.onclick=async()=>{const item=map.get(button.dataset.v104File);if(!item?.pdfKey)return;button.disabled=true;try{await previewDocument(item.pdfKey,item.pdfName||('factura-'+item.invoiceNumber+'.pdf'))}catch(error){toast(error.message,'error')}finally{if(button.isConnected)button.disabled=false}});
   }
   async function load(){
