@@ -30,10 +30,9 @@ export function makeLocalClient({token,fetcher=fetch,expectedOrg='Nuvasto QA'}={
   productInsights:async ({productId,months})=>(await get('/api/products/'+encodeURIComponent(productId)+'/insights',{months})).insights,
   receptionQueue:async args=>{const x=await get('/api/receptions/work-queue',args);return{orders:(x.orders||[]).slice(0,50).map(o=>({id:o.id,folio:o.folio,supplierName:o.supplierName,deliveryDate:o.deliveryDate,locationId:o.locationId,status:o.status,pendingQuantity:o.pendingQuantity})),truncated:(x.orders||[]).length>50}},
   previewDraft:async ({productId,supplierId,quantity,costCenterId})=>{
-    const data=await get('/api/catalog/products',{costCenterId,limit:100});
-    // Page by exact identifier rather than scanning all products; dedicated id lookup is added by the catalog contract.
+    const data=await get('/api/catalog/products',{costCenterId,productId,limit:1});
     const p=data.products.find(p=>p.id===productId);
-    if(!p)throw new Error('Product not present in the first scoped page; choose a product from that page');
+    if(!p)throw new Error('Product not present in the authorized cost center');
     const relation=p.suppliers.find(s=>s.supplierId===supplierId);
     if(!p.active||!relation||!p.costCenters.some(c=>c.id===costCenterId))throw new Error('Invalid product, supplier or center');
     return {previewOnly:true,productId,supplierProductId:relation.id,quantity,unitsPerOrderUnit:relation.unitsPerOrderUnit,orderUnit:relation.orderUnit,estimatedGross:relation.lastGrossUnitPrice>0?Math.round(quantity*relation.unitsPerOrderUnit*relation.lastGrossUnitPrice):null,warning:'Historical estimate, not an offer. No order has been created.'};
