@@ -21,21 +21,11 @@ function signatureOf(value){try{return JSON.stringify(value||{})}catch{return St
 function payloadPart(cache,key,field){return cache?.[key]?.[field]||[]}
 
 async function loadSources(){
-  const settingsAndBudgets=Promise.all([loadProcurementSettings(false),api(`/api/budgets?month=${today().slice(0,7)}`).catch(()=>({budgets:[]}))]);
-  // Attach a rejection handler immediately while the independent bootstrap is in flight.
-  const optionalSources=settingsAndBudgets.then(value=>({value}),error=>({error}));
-  let bootstrap=null;
-  try{bootstrap=await api('/api/operations-bootstrap-v45',{timeout:18000})}catch(error){console.warn('master_bootstrap_fallback',error?.code||error?.message||error)}
-  const cache=bootstrap?.cache||{};
-  const missing=[];
-  if(!cache['/api/locations'])missing.push(['/api/locations','locations']);
-  if(!cache['/api/cost-centers'])missing.push(['/api/cost-centers','costCenters']);
-  if(!cache['/api/suppliers'])missing.push(['/api/suppliers','suppliers']);
-  if(!cache['/api/products'])missing.push(['/api/products','products']);
-  if(!cache['/api/categories'])missing.push(['/api/categories','categories']);
-  if(missing.length){const settled=await Promise.all(missing.map(([path])=>api(path)));settled.forEach((value,index)=>{cache[missing[index][0]]=value})}
-  const optional=await optionalSources;if(optional.error)throw optional.error;const [settings,budgets]=optional.value;
-  Object.assign(state.cache,{locations:payloadPart(cache,'/api/locations','locations'),costCenters:payloadPart(cache,'/api/cost-centers','costCenters'),suppliers:payloadPart(cache,'/api/suppliers','suppliers'),products:payloadPart(cache,'/api/products','products'),categories:payloadPart(cache,'/api/categories','categories')});
+  const [locations,costCenters,suppliers,products,categories,settings,budgets]=await Promise.all([
+    api('/api/locations'),api('/api/cost-centers'),api('/api/suppliers'),api('/api/products',{timeout:18000}),api('/api/categories'),
+    loadProcurementSettings(false),api('/api/budgets?month='+today().slice(0,7)).catch(()=>({budgets:[]}))
+  ]);
+  Object.assign(state.cache,{locations:locations.locations||[],costCenters:costCenters.costCenters||[],suppliers:suppliers.suppliers||[],products:products.products||[],categories:categories.categories||[]});
   settingsCache=settings;return budgets.budgets||[];
 }
 function exactUnit(config,name){const normalized=String(name||'').trim().toUpperCase();return unitsForCenter(config).find(unit=>unit.name===normalized)||unitsForCenter(config)[0]||{name:'UNIDAD',unitsPerFormat:1}}
