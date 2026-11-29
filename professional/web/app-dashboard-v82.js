@@ -3,7 +3,7 @@ import {bindDynamic} from './app-actions.js';
 import {openModal} from './app-modal.js';
 import {registerRouteRenderer} from './app-router-v14.js';
 
-let metaCache=null;
+let metaCache=null,metaIdentity='',loadGeneration=0;
 const option=(items,value,label='Todos')=>`<option value="">${label}</option>${(items||[]).map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(value)?'selected':''}>${esc(item.name)}</option>`).join('')}`;
 const monthLabel=value=>{try{return new Date(`${value}-01T12:00:00`).toLocaleDateString('es-CL',{month:'short',year:'2-digit'})}catch{return value}};
 
@@ -65,13 +65,37 @@ function renderData(analytics,finance){
   target.querySelectorAll('[data-v105-rank]').forEach(button=>button.onclick=()=>{const g=groups[Number(button.dataset.v105Rank)];if(g)openModal({eyebrow:'ESTADÍSTICAS',title:g.title,subtitle:g.detail,size:'large',hideSubmit:true,body:ranking(g,g.items.length)})});
 }
 function params(){const form=$('#v82DashboardFilters'),query=new URLSearchParams();if(!form)return query;new FormData(form).forEach((value,key)=>{if(value)query.set(key,String(value))});return query}
-async function load(){const target=$('#v82DashboardContent');if(!target)return;target.innerHTML='<div class="v82-loading">Actualizando resumen…</div>';const query=params();try{const [analyticsResult,financeResult]=await Promise.allSettled([api(`/api/dashboard/analytics-v40?${query}`,{fresh:true,timeout:30000}),api(`/api/dashboard/finance-v81?${query}`,{fresh:true,timeout:30000})]);if(analyticsResult.status!=='fulfilled')throw analyticsResult.reason;renderData(analyticsResult.value.analytics,financeResult.status==='fulfilled'?financeResult.value.finance:null)}catch(error){target.innerHTML=`<div class="v82-note" role="alert">${esc(error.message||'No se pudo cargar el resumen')}</div>`}}
+async function load(){
+  const target=$('#v82DashboardContent');if(!target)return;
+  const generation=++loadGeneration,query=params();
+  const current=()=>target.isConnected&&generation===loadGeneration&&state.view==='dashboard';
+  const errorView=message=>{if(!current())return;target.innerHTML='<div class="v82-note" role="alert">'+esc(message)+' <button class="btn" type="button" id="v82Retry">Reintentar</button></div>';target.querySelector('#v82Retry').onclick=()=>load()};
+  target.innerHTML='<div class="v82-loading" role="status">Actualizando resumen…</div>';
+  let timer;try{
+    const [analyticsResult,financeResult]=await Promise.race([
+      Promise.allSettled([api(`/api/dashboard/analytics-v40?${query}`,{fresh:true,timeout:12000}),api(`/api/dashboard/finance-v81?${query}`,{fresh:true,timeout:12000})]),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('No se pudo cargar el resumen a tiempo.')),15000)})
+    ]);
+    if(!current())return;
+    if(analyticsResult.status!=='fulfilled')throw analyticsResult.reason;
+    renderData(analyticsResult.value.analytics,financeResult.status==='fulfilled'?financeResult.value.finance:null);
+  }catch(error){errorView(error.message||'No se pudo cargar el resumen')}finally{clearTimeout(timer)}
+}
 function setPeriod(days){const form=$('#v82DashboardFilters');if(!form)return;const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),from=new Date(today+'T00:00:00Z');from.setUTCDate(from.getUTCDate()-days+1);form.elements.from.value=from.toISOString().slice(0,10);form.elements.to.value=today;$$('[data-v82-period]').forEach(button=>button.classList.toggle('active',Number(button.dataset.v82Period)===days));load()}
-async function meta(){if(metaCache)return metaCache;const [locations,costCenters,categories,suppliers]=await Promise.all([api('/api/locations'),api('/api/cost-centers'),api('/api/categories'),api('/api/suppliers')]);metaCache={locations:locations.locations||[],costCenters:costCenters.costCenters||[],categories:categories.categories||[],suppliers:suppliers.suppliers||[]};return metaCache}
+async function meta(){
+  const identity=state.token;
+  if(metaCache&&metaIdentity===identity)return metaCache;
+  const paths=['locations','cost-centers','categories','suppliers'],keys=['locations','costCenters','categories','suppliers'];
+  const results=await Promise.allSettled(paths.map(path=>api('/api/'+path,{timeout:10000,persist:true})));
+  const values=Object.fromEntries(keys.map((key,i)=>[key,results[i].status==='fulfilled'?(results[i].value?.[key]||[]):[]]));
+  if(state.token===identity&&results.every(result=>result.status==='fulfilled')){metaCache=values;metaIdentity=identity}
+  return values;
+}
 
 export async function renderDashboardV82(){
   injectStyles();state.view='dashboard';state.subview='';$$('.nav-item[data-view],.bottom-item[data-view]').forEach(button=>button.classList.toggle('active',button.dataset.view==='dashboard'));if($('#pageEyebrow'))$('#pageEyebrow').textContent='';if($('#pageTitle'))$('#pageTitle').textContent='Resumen';if($('#primaryAction')){$('#primaryAction').classList.remove('hidden');$('#primaryAction').innerHTML='<span>＋</span><span>Nuevo pedido</span>'}
-  const data=await meta();$('#mainContent').innerHTML=`<section class="v82-dashboard"><header class="v82-head"><h2>Resumen</h2><button class="btn primary" data-action="new-order">＋ Pedido</button></header><form class="v82-filters" id="v82DashboardFilters"><label><span>Desde</span><input type="date" name="from"></label><label><span>Hasta</span><input type="date" name="to"></label><label><span>Local</span><select name="locationId">${option(data.locations,'','Todos')}</select></label><label><span>Centro</span><select name="costCenterId">${option(data.costCenters,'','Todos')}</select></label><label><span>Categoría</span><select name="categoryId">${option(data.categories,'','Todas')}</select></label><label><span>Proveedor</span><select name="supplierId">${option(data.suppliers,'','Todos')}</select></label><div class="v82-filter-actions"><div class="v82-periods"><button class="btn small" type="button" data-v82-period="30">30d</button><button class="btn small" type="button" data-v82-period="90">3m</button><button class="btn small active" type="button" data-v82-period="183">6m</button><button class="btn small" type="button" data-v82-period="365">12m</button></div><div><button class="btn" type="button" id="v82Clear">Limpiar</button><button class="btn primary" type="submit">Aplicar</button></div></div></form><div class="v82-content" id="v82DashboardContent"></div></section>`;
-  $('#v82DashboardFilters').onsubmit=event=>{event.preventDefault();load()};$$('[data-v82-period]').forEach(button=>button.onclick=()=>setPeriod(Number(button.dataset.v82Period)));$('#v82Clear').onclick=()=>{$('#v82DashboardFilters').reset();setPeriod(183)};bindDynamic();setPeriod(183)
+  const data={locations:[],costCenters:[],categories:[],suppliers:[]};$('#mainContent').innerHTML=`<section class="v82-dashboard"><header class="v82-head"><h2>Resumen</h2><button class="btn primary" data-action="new-order">＋ Pedido</button></header><form class="v82-filters" id="v82DashboardFilters"><label><span>Desde</span><input type="date" name="from"></label><label><span>Hasta</span><input type="date" name="to"></label><label><span>Local</span><select name="locationId">${option(data.locations,'','Todos')}</select></label><label><span>Centro</span><select name="costCenterId">${option(data.costCenters,'','Todos')}</select></label><label><span>Categoría</span><select name="categoryId">${option(data.categories,'','Todas')}</select></label><label><span>Proveedor</span><select name="supplierId">${option(data.suppliers,'','Todos')}</select></label><div class="v82-filter-actions"><div class="v82-periods"><button class="btn small" type="button" data-v82-period="30">30d</button><button class="btn small" type="button" data-v82-period="90">3m</button><button class="btn small active" type="button" data-v82-period="183">6m</button><button class="btn small" type="button" data-v82-period="365">12m</button></div><div><button class="btn" type="button" id="v82Clear">Limpiar</button><button class="btn primary" type="submit">Aplicar</button></div></div></form><div class="v82-content" id="v82DashboardContent"></div></section>`;
+  $('#v82DashboardFilters').onsubmit=event=>{event.preventDefault();load()};$$('[data-v82-period]').forEach(button=>button.onclick=()=>setPeriod(Number(button.dataset.v82Period)));$('#v82Clear').onclick=()=>{$('#v82DashboardFilters').reset();setPeriod(183)};bindDynamic();setPeriod(183);
+  const form=$('#v82DashboardFilters');void meta().then(values=>{if(!form?.isConnected)return;for(const [key,list] of Object.entries(values)){const name={locations:'locationId',costCenters:'costCenterId',categories:'categoryId',suppliers:'supplierId'}[key],field=form.elements[name];if(field)field.innerHTML=option(list,field.value,key==='categories'?'Todas':'Todos')}}).catch(()=>{});
 }
 export function initializeDashboardV82(){injectStyles();registerRouteRenderer('dashboard',renderDashboardV82)}
