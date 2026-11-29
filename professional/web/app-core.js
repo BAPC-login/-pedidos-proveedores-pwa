@@ -190,9 +190,12 @@ async function removeMutation(id){const db=await openDb();return new Promise((re
 async function syncMutations(){if(!navigator.onLine||!state.token)return;for(const mutation of await readMutations().catch(()=>[])){try{await api(mutation.path,{method:mutation.method,json:mutation.json,headers:{'Idempotency-Key':mutation.id},persist:true});await removeMutation(mutation.id)}catch(error){if(error.status===401)break;console.warn('sync_failed',mutation,error)}}await updateSyncChip()}
 async function updateSyncChip(){const count=(await readMutations().catch(()=>[])).length;const chip=$('#syncChip');if(!chip)return;chip.querySelector('span').textContent=!navigator.onLine?'Sin conexión':count?`${count} pendiente${count===1?'':'s'}`:'Sincronizado';chip.classList.toggle('pending',count>0||!navigator.onLine)}
 function hideStartup(){
-  const startup=$('#startupScreen');if(!startup||startup.classList.contains('hidden')||startup.classList.contains('launch-exit'))return;
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches){startup.classList.add('hidden');return}
-  startup.classList.add('launch-exit');clearTimeout(launchExitTimer);launchExitTimer=setTimeout(()=>{startup.classList.add('hidden');startup.classList.remove('launch-exit')},360);
+  const startup=$('#startupScreen');if(!startup)return;
+  clearTimeout(launchExitTimer);
+  // The launch animation is decorative; it must never cover an authenticated UI.
+  startup.classList.remove('launch-exit');startup.classList.add('hidden');
+  startup.hidden=true;startup.inert=true;startup.setAttribute('aria-hidden','true');
+  startup.style.setProperty('display','none','important');
 }
 function showAuth(){hideStartup();$('#authScreen')?.classList.remove('hidden');$('#appShell')?.classList.add('hidden')}
 function renderWorkspaceIdentity(organization){
