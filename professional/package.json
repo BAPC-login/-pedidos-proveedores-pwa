@@ -20,7 +20,10 @@
     "deploy": "npm run build:current && npx wrangler deploy --yes --config wrangler.toml",
     "deploy:develop": "npm run build:current && npx wrangler deploy --yes --config wrangler.develop.toml --keep-vars",
     "r2:create": "npx wrangler r2 bucket create nuvasto-files --config wrangler.r2.toml",
-    "deploy:r2": "npm run build:current && npx wrangler deploy --yes --config wrangler.toml"
+    "deploy:r2": "npm run build:current && npx wrangler deploy --yes --config wrangler.toml",
+    "dev:local": "npm run build:current && npx --yes wrangler@4.114.0 dev --config wrangler.local.toml --local --ip 127.0.0.1 --port 8787 --persist-to .wrangler/local-only",
+    "qa:local": "node scripts/local-qa.mjs",
+    "qa:local:browser": "node scripts/local-qa.mjs --browser"
   },
   "engines": {
     "node": ">=22"
