@@ -117,7 +117,7 @@ function openSupplier(){
       await api('/api/suppliers',{method:'POST',json:Object.fromEntries(form)});
       state.cache.suppliers=[];
       toast('Proveedor creado');
-      await navigate('suppliers');
+      await (await import('./app-router.js')).openRoute('suppliers','',{replace:true});
     }
   });
 }
@@ -192,7 +192,7 @@ async function openProduct(){
       });
       state.cache.products=[];
       toast('Producto creado y vinculado al proveedor');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }
@@ -215,7 +215,7 @@ async function openCostCenter(){
       await api('/api/cost-centers',{method:'POST',json:Object.fromEntries(form)});
       state.cache.costCenters=[];
       toast('Centro de costo creado');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }
@@ -237,7 +237,7 @@ async function assignCostCenters(productId){
       await api(`/api/products/${productId}/cost-centers`,{method:'PUT',json:{costCenterIds}});
       state.cache.products=[];
       toast('Centros actualizados');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }
@@ -272,7 +272,7 @@ async function linkSupplier(productId){
       }});
       state.cache.products=[];
       toast('Proveedor vinculado');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }

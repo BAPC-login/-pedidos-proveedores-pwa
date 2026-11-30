@@ -62,7 +62,7 @@ function renderUnifiedInvoiceLines(lines,order,kind,manual){
   const count=(order.items||[]).length;
   return `<section class="v100-invoice-reception">
     <header class="v100-invoice-title"><div><span class="eyebrow">FACTURA Y RECEPCIÓN · MISMA LISTA</span><h3>Cotejo línea por línea</h3><p>Confirma qué llegó. Las incidencias y el costeo están ocultos hasta desplegarlos; los productos extras se vinculan al catálogo del proveedor.</p></div><span class="v100-counter">${lines.length} líneas · ${count} solicitadas</span></header>
-    ${enabled?'<label class="v100-receive-switch"><input type="checkbox" name="markReceived" checked><span><strong>Guardar factura y confirmar recepción</strong><small>Desmarca solo si estás registrando el documento sin recibir físicamente los productos.</small></span></label>':'<div class="v30-inline-notice"><strong>Solo registro documental</strong><p>Este pedido ya está recepcionado/cerrado o tu rol no tiene permiso de recepción. No se duplicará el movimiento de inventario.</p></div>'}
+    ${enabled?'<label class="v100-receive-switch"><input type="checkbox" name="markReceived"><span><strong>Guardar factura y confirmar recepción</strong><small>Activa esta opción únicamente si también confirmas la recepción física.</small></span></label>':'<div class="v30-inline-notice"><strong>Solo registro documental</strong><p>Este pedido ya está recepcionado/cerrado o tu rol no tiene permiso de recepción. No se duplicará el movimiento de inventario.</p></div>'}
     <div class="v100-invoice-list">${lines.map((line,i)=>{
       const manualRow=manual||line.manualTemplate,forced=kind==='free'||line.isFree;
       const match=(order.items||[]).find(item=>String(item.productId)===String(line.productId));

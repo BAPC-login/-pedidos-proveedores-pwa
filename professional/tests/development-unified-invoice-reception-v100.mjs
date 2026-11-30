@@ -59,6 +59,19 @@ const batch=createdBatch.batch||createdBatch;
 const orderId=batch.orders?.[0]?.id;
 assert.ok(orderId&&batch.batchId,'created QA order');
 await call('/api/order-batches/'+encodeURIComponent(batch.batchId)+'/emit',{method:'POST',json:{}});
+// Independent physical receipt without any invoice, with an extra from the supplier catalog.
+const manualBatch=(await call('/api/order-batches/v2',{method:'POST',headers:{'Idempotency-Key':'manual-'+suffix},json:{locationId:location.id,costCenterId:center.id,deliveryMode:'all',deliveryDate:today,items:[{supplierProductId:relation.id,quantity:2,orderUnit:relation.orderUnit||'UNIDAD',unitsPerOrderUnit:Number(relation.unitsPerOrderUnit||1)}]}})).batch;
+await call('/api/order-batches/'+encodeURIComponent(manualBatch.batchId)+'/emit',{method:'POST',json:{}});
+const manualId=manualBatch.orders[0].id,manual=(await call('/api/orders/'+manualId)).order;
+const manualBody={expectedRevision:manual.revision,items:[{orderItemId:manual.items[0].id,quantityAccepted:1,quantityRejected:0}],extraItems:[{productId:created.id,quantityAccepted:2,quantityRejected:0}],receivedAt:today};
+const manualRequest={method:'POST',headers:{'Idempotency-Key':'receipt-'+suffix},json:manualBody};
+await call('/api/orders/'+manualId+'/receptions',manualRequest);await call('/api/orders/'+manualId+'/receptions',manualRequest);
+const manualAfter=(await call('/api/orders/'+manualId)).order;
+assert.equal(manualAfter.items.length,1,'extra must not mutate issued order');
+assert.equal(manualAfter.items[0].quantityReceived,1,'idempotent receipt');
+assert.equal(manualAfter.extraItems.length,1);assert.equal(manualAfter.extraItems[0].quantityAccepted,2);
+assert.equal((await call('/api/orders/'+manualId+'/invoices')).invoices.length,0,'invoice remains optional');
+const manualClosed=await call('/api/orders/'+manualId+'/finalize',{method:'POST',json:{notes:'QA receipt without invoice'}});assert.equal(manualClosed.invoicePending,true);
 const physical=Math.max(.001,Number(relation.unitsPerOrderUnit||1)),number='QA-UNIFIED-'+suffix,net=2000,vat=380,total=2380;
 const invoice=await call('/api/invoices',{method:'POST',json:{
   supplierId:supplier.id,locationId:location.id,orderIds:[orderId],documentType:'33',invoiceNumber:number,invoiceDate,

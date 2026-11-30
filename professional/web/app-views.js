@@ -309,10 +309,14 @@ async function renderTeam(){
 }
 
 async function renderAudit(){
-  const payload=await api('/api/audit?limit=200');
-  state.cache.audit=payload.events;
-  $('#mainContent').innerHTML=`<div class="view-header"><div><h2>Auditoría</h2><p>Registro de acciones y cambios relevantes.</p></div></div>
-  <section class="panel"><div class="activity-list">${payload.events.length?payload.events.map(e=>`<div class="activity-row"><span class="activity-icon">◷</span><div><strong>${esc(e.action)}</strong><small>${esc(e.actorEmail||'Sistema')} · ${esc(e.entityType)} ${esc(e.entityId||'')}</small></div><span class="activity-time">${date(e.createdAt)}</span></div>`).join(''):'<div class="empty-state"><h3>Sin actividad</h3></div>'}</div></section>`;
+  const root=$('#mainContent');let group=state.subview==='configuration'?'configuration':'production',offset=0,serial=0;
+  root.innerHTML='<div class="view-header"><div><h2>Auditoría</h2><p>Historial operacional independiente de cambios de configuración y seguridad.</p></div></div><div class="view-actions"><button type="button" class="btn" id="v113AuditProduction">Producción</button><button type="button" class="btn" id="v113AuditConfig">Configuración y seguridad</button></div><section class="panel"><div class="activity-list" id="v113AuditRows" role="status"></div><button type="button" class="btn" id="v113AuditMore">Cargar más</button></section>';
+  const target=$('#v113AuditRows'),more=$('#v113AuditMore');
+  async function load(reset=true){const ticket=++serial;if(reset){offset=0;target.textContent='Cargando…'}more.disabled=true;
+    $('#v113AuditProduction').classList.toggle('primary',group==='production');$('#v113AuditConfig').classList.toggle('primary',group==='configuration');
+    try{const payload=await api('/api/audit?'+new URLSearchParams({group,limit:'50',offset:String(offset)}),{fresh:true});if(ticket!==serial||!target.isConnected)return;const events=payload.events||[];state.cache.audit=reset?events:[...state.cache.audit,...events];const html=events.map(e=>'<div class="activity-row"><span class="activity-icon">◷</span><div><strong>'+esc(e.action)+'</strong><small>'+esc(e.actorEmail||'Sistema')+' · '+esc(e.entityType)+' '+esc(e.entityId||'')+'</small></div><span class="activity-time">'+esc(date(e.createdAt))+'</span></div>').join('');if(reset)target.innerHTML=html||'<p>Sin actividad.</p>';else target.insertAdjacentHTML('beforeend',html);offset+=events.length;more.hidden=events.length<50;
+    }catch(e){if(ticket===serial)target.textContent=e.message}finally{if(ticket===serial)more.disabled=false}}
+  $('#v113AuditProduction').onclick=()=>{group='production';load()};$('#v113AuditConfig').onclick=()=>{group='configuration';load()};more.onclick=()=>load(false);await load();
 }
 
 async function renderSettings(){

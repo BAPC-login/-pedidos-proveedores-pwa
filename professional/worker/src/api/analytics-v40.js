@@ -87,6 +87,31 @@ export async function getDashboardAnalyticsV40(env,actor,url){
       AND (?='' OR cc.id=?) AND (?='' OR EXISTS(SELECT 1 FROM invoice_lines il JOIN products p ON p.id=il.product_id WHERE il.invoice_id=i.id AND p.category_id=?))
     AND ${invoiceScope} GROUP BY cc.id,cc.name ORDER BY spend DESC LIMIT 12`;
 
+  const detail=url.searchParams.get('detail');
+  if(detail){
+    const page=Math.min(1000,Math.max(1,Math.floor(Number(url.searchParams.get('page'))||1))),limit=30,offset=(page-1)*limit,entity=String(url.searchParams.get('entity')||'').slice(0,200);
+    const orderArgs=[actor.orgId,orderWindow.start,orderWindow.end,locationId,locationId,supplierId,supplierId,costCenterId,costCenterId,categoryId,categoryId,...scopeParams];
+    const invoiceArgs=[actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...visibility.params];
+    let sql,args,kind='order';
+    if(detail==='orders'||detail==='status'){
+      sql='SELECT x.id,o.folio label,x.supplier_name subtitle,x.activity_date date,x.status status,'+(financeVisible?'x.gross_total':'NULL')+' amount FROM ('+orderSql+') x JOIN orders o ON o.id=x.id AND o.org_id=? '+(detail==='status'?'WHERE x.status=? ':'')+'GROUP BY x.id ORDER BY x.activity_date DESC,x.id';args=[...orderArgs,actor.orgId,...(detail==='status'?[entity]:[])];
+    }else if(detail==='product'||detail==='category'){
+      sql='SELECT DISTINCT o.id,o.folio label,s.name subtitle,COALESCE(o.emitted_at,o.created_at) date,o.status status,'+(financeVisible?'o.gross_total':'NULL')+' amount'+rankBase.replace(' FROM orders o ',' FROM orders o JOIN suppliers s ON s.id=o.supplier_id AND s.org_id=o.org_id ')+' AND '+(detail==='product'?'p.id=?':"COALESCE(c.id,'')=?")+' ORDER BY date DESC,o.id';args=[...rankArgs,entity];
+    }else{
+      if(!financeVisible)throw new HttpError(403,'Sin permiso financiero','forbidden');
+      kind='invoice';
+      if(['invoices','positive','supplier','month'].includes(detail)){
+        const extra=detail==='positive'?'WHERE x.gross_total>0':detail==='supplier'?'WHERE x.supplier_id=?':detail==='month'?'WHERE substr(x.activity_date,1,7)=?':'';
+        sql='SELECT x.id,i.invoice_number label,x.supplier_name subtitle,x.activity_date date,i.status status,x.gross_total amount FROM ('+invoiceSql+') x JOIN invoices i ON i.id=x.id AND i.org_id=? '+extra+' ORDER BY date DESC,x.id';args=[...invoiceArgs,actor.orgId,...(['supplier','month'].includes(detail)?[entity]:[])];
+      }else if(detail==='categorySpend'){
+        sql=categorySql.replace(/^SELECT[\s\S]*?FROM invoice_lines/, "SELECT i.id,i.invoice_number label,COALESCE(c.name,'Sin categoría') subtitle,i.invoice_date date,i.status status,SUM("+signedSql('i.document_type','il.gross_line_total')+") amount FROM invoice_lines").replace(/GROUP BY COALESCE\(c.name,'Sin categoría'\)[\s\S]*$/,"AND COALESCE(c.name,'Sin categoría')=? GROUP BY i.id ORDER BY date DESC,i.id");args=[...invoiceArgs,entity];
+      }else if(detail==='centerSpend'){
+        sql=centerSql.replace(/^SELECT[\s\S]*?FROM invoices/, "SELECT i.id,i.invoice_number label,cc.name subtitle,i.invoice_date date,i.status status,"+signedSql('i.document_type','i.gross_total')+" amount FROM invoices").replace(/GROUP BY cc.id,cc.name[\s\S]*$/,"AND cc.name=? GROUP BY i.id,cc.id ORDER BY date DESC,i.id");args=[...invoiceArgs,entity];
+      }else throw new HttpError(400,'Detalle desconocido','invalid_detail');
+    }
+    const data=rows(await env.DB.prepare(sql+' LIMIT ? OFFSET ?').bind(...args,limit+1,offset).all());
+    return{detail:{kind,rows:data.slice(0,limit),page,hasMore:data.length>limit}};
+  }
   const [orderResult,invoiceResult,categoryResult,centerResult,priceResult,productRankResult,categoryRankResult]=await Promise.all([
     env.DB.prepare(orderSql).bind(actor.orgId,orderWindow.start,orderWindow.end,locationId,locationId,supplierId,supplierId,costCenterId,costCenterId,categoryId,categoryId,...scopeParams).all(),
     financeVisible?env.DB.prepare(invoiceSql).bind(actor.orgId,fromDate,toDate,supplierId,supplierId,locationId,locationId,costCenterId,costCenterId,categoryId,categoryId,...visibility.params).all():empty(),

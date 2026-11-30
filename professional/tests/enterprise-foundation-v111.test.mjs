@@ -70,6 +70,11 @@ assert.equal(analytics.metrics.spend,800);
 assert.equal(analytics.costCenterSpend[0].spend,800,'same center must not duplicate invoice linked to two orders');
 assert.equal(analytics.productOrderRank[0].orderCount,2);
 assert.equal(analytics.monthly[0].spend,800);
+db.exec("ALTER TABLE orders ADD COLUMN folio TEXT;UPDATE orders SET folio=id;ALTER TABLE invoices ADD COLUMN invoice_number TEXT;UPDATE invoices SET invoice_number=id");
+for(const [detail,entity,count,total] of [['orders','',2,2000],['product','p0000',2,2000],['category','cat',2,2000],['invoices','',2,800],['positive','',1,1000],['supplier','s1',2,800],['categorySpend','Bebidas',2,800],['centerSpend','Bar',2,800],['month','2026-11',2,800]]){
+ const result=(await getDashboardAnalyticsV40(env,scoped,url('from=2026-11-28&to=2026-11-28&detail='+detail+'&entity='+encodeURIComponent(entity)))).detail;
+ assert.equal(result.rows.length,count,'drill count '+detail);assert.equal(result.rows.reduce((sum,row)=>sum+row.amount,0),total,'drill total '+detail);
+}
 db.exec(readFileSync(new URL('../migrations/0015_purchase_contexts.sql',import.meta.url),'utf8'));
 const req=body=>new Request('https://test.invalid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const event=await createContext(req({name:'QA Event',locationId:'l1',kind:'event',startsOn:'2026-11-28',endsOn:'2026-11-29',budgetClp:3000}),env,actor);

@@ -10,7 +10,8 @@ const css=file('../web/unified-layout-v100.css');
 const masterCss=file('../web/master-order.css');
 const appCss=file('../web/app-current.css');
 
-assert.match(orders,/Ingresar factura \/ recepcionar/,'card primary CTA must enter invoice-first reception');
+assert.match(orders,/Ver pedido \/ recepcionar/,'card primary CTA must permit physical receipt without invoice');
+assert.match(orders,/Adjuntar factura \(opcional\)/,'invoice is an independent optional action');
 assert.match(orders,/data-v32-order-share/,'card always provides share');
 assert.match(orders,/data-v32-order-preview/,'card always provides preview');
 assert.doesNotMatch(orders,/Control opcional ·/,'no approval/send/confirm workflow in menu');
