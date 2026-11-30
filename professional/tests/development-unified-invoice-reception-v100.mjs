@@ -129,3 +129,38 @@ assert.ok(stats.categoryOrderRank.length>0,'category frequency includes uncatego
 assert.ok(stats.topSuppliers.some(item=>item.id===supplier.id&&item.spend>=total),'actual invoice contributes to supplier spend');
 assert.ok(stats.descriptive.count>=1&&stats.descriptive.maximum>=total,'descriptive invoice statistics use actual documents');
 console.log('DEV v105: internal context, searchable history, invoice lookup, unchanged prices and dashboard rankings OK');
+
+ // v112: use the existing synthetic supplier and relation, never a real organization.
+const pendingBatch=(await call('/api/order-batches/v2',{method:'POST',headers:{'Idempotency-Key':'qa-v112-'+suffix},json:{locationId:location.id,costCenterId:center.id,deliveryMode:'all',deliveryDate:today,notes:'QA v112 '+suffix,items:[{supplierProductId:relation.id,quantity:2,orderUnit:relation.orderUnit||'UNIDAD',unitsPerOrderUnit:physical}]}}));
+const pending=pendingBatch.batch||pendingBatch,pendingId=pending.orders[0].id;
+const draft=(await call('/api/orders/'+encodeURIComponent(pendingId))).order;
+assert.equal(draft.batchId,pending.batchId,'direct detail retains canonical emit batch');
+await call('/api/order-batches/'+encodeURIComponent(pending.batchId)+'/emit',{method:'POST',json:{}});
+const lateNumber='QA-V112-'+suffix;
+const unlinked=(await call('/api/invoices',{method:'POST',json:{supplierId:supplier.id,locationId:location.id,orderIds:[],documentType:'33',invoiceNumber:lateNumber,invoiceDate:today,currency:'CLP',totals:{net:2000,vat:380,total:2380},markReceived:false,lines:[{productId:ordered.id,supplierProductId:relation.id,sourceDescription:ordered.name,packageQty:2,invoiceQuantity:2,packSize:physical,units:physical*2,totalUnits:physical*2,netLineTotal:2000,grossLineTotal:2380,grossUnitPrice:Math.round(1190/physical),matchMethod:'qa-confirmed'}]}})).invoice;
+assert.ok(unlinked.id);
+const path='/api/orders/'+encodeURIComponent(pendingId);
+const candidates=await call(path+'/invoice-link?q='+encodeURIComponent(lateNumber));
+assert.ok(candidates.invoices.some(i=>i.id===unlinked.id&&!i.linked));
+const linkBody={invoiceId:unlinked.id,expectedRevision:candidates.orderRevision};
+assert.equal((await call(path+'/invoice-link',{method:'POST',json:linkBody})).replayed,false);
+assert.equal((await call(path+'/invoice-link',{method:'POST',json:linkBody})).replayed,true);
+let current=(await call(path)).order;
+const lineId=current.items[0].id;
+const zeroBody={expectedRevision:current.revision,confirmNoDelivery:true,receivedAt:today,items:[{orderItemId:lineId,quantityAccepted:0,quantityRejected:0}]};
+const zeroKey='qa-v112-zero-'+suffix;
+const zero=(await call(path+'/receptions',{method:'POST',headers:{'Idempotency-Key':zeroKey},json:zeroBody})).reception;
+assert.equal((await call(path+'/receptions',{method:'POST',headers:{'Idempotency-Key':zeroKey},json:zeroBody})).reception.id,zero.id);
+current=(await call(path)).order;assert.equal(current.items[0].quantityReceived,0);
+await call(path+'/receptions',{method:'POST',headers:{'Idempotency-Key':'qa-v112-partial-'+suffix},json:{expectedRevision:current.revision,receivedAt:today,items:[{orderItemId:lineId,quantityAccepted:1,quantityRejected:0}]}});
+current=(await call(path)).order;assert.equal(current.items[0].quantityReceived,1);
+assert.equal(current.receptions.filter(r=>r.status==='completed').length,2,'replayed receipt does not create another document');
+assert.equal((await call(path+'/finalize',{method:'POST',json:{notes:'QA close before payment'}})).status,'closed');
+const archived=await call('/api/orders/advanced?'+new URLSearchParams({view:'history',q:current.folio}));
+assert.ok(archived.orders.some(o=>o.id===pendingId));
+const methods=(await call('/api/finance/payment-methods')).methods;
+const cash=methods.find(m=>m.kind==='cash'&&m.active!==false);assert.ok(cash?.id);
+const paid=(await call('/api/finance/payment-documents',{method:'POST',json:{supplierId:supplier.id,paymentMethodId:cash.id,status:'paid',paymentDate:today,totalAmount:2380,reference:'QA '+suffix,allocations:[{invoiceId:unlinked.id,amount:2380}]}})).document;
+assert.ok(paid?.id,'synthetic payment registered after operational closure');
+assert.equal((await call(path)).order.status,'closed','payment must not reopen closed order');
+console.log('DEV v112 PASS: direct detail, existing invoice, zero and partial receipts, replay, history and payment after closure');

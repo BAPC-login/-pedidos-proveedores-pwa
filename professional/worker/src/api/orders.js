@@ -178,6 +178,11 @@ export async function getOrder(env, actor, orderId) {
   return {
     id: order.id,
     folio: order.folio,
+    batchId: order.batch_id || '',
+    archiveReason: order.archive_reason || '',
+    archiveDeadline: order.archive_deadline || '',
+    emittedAt: order.emitted_at || null,
+    sentAt: order.sent_at || null,
     status: order.status,
     supplierId: order.supplier_id,
     supplierName: order.supplier_name,
