@@ -170,10 +170,11 @@ export async function getOrder(env, actor, orderId) {
     WHERE o.id = ? AND o.org_id = ?
   `).bind(orderId, actor.orgId).first();
   if (!order || !locationAllowed(actor, order.location_id)) throw new HttpError(404, 'Pedido no encontrado', 'not_found');
-  const [items, events, receptions] = await Promise.all([
+  const [items, events, receptions, extras] = await Promise.all([
     env.DB.prepare(`SELECT * FROM order_items WHERE order_id = ? ORDER BY sort_order, created_at`).bind(orderId).all(),
     env.DB.prepare(`SELECT e.*, u.display_name AS actor_name FROM order_events e LEFT JOIN users u ON u.id = e.actor_user_id WHERE e.order_id = ? ORDER BY e.created_at DESC`).bind(orderId).all(),
-    env.DB.prepare(`SELECT id, status, received_at, created_at, notes FROM receptions WHERE order_id = ? ORDER BY created_at DESC`).bind(orderId).all()
+    env.DB.prepare(`SELECT id, status, received_at, created_at, notes FROM receptions WHERE order_id = ? ORDER BY created_at DESC`).bind(orderId).all(),
+    env.DB.prepare('SELECT e.id,e.product_id,e.source_description,e.quantity_accepted,e.quantity_rejected,e.unit,e.reception_id FROM reception_extra_items e WHERE e.org_id=? AND e.order_id=? ORDER BY e.created_at DESC').bind(actor.orgId,orderId).all()
   ]);
   return {
     id: order.id,
@@ -214,6 +215,7 @@ export async function getOrder(env, actor, orderId) {
       quantityReceived: Number(item.quantity_received || 0),
       quantityRejected: Number(item.quantity_rejected || 0)
     })),
+    extraItems: rows(extras).map(e=>({id:e.id,productId:e.product_id,name:e.source_description,quantityAccepted:Number(e.quantity_accepted),quantityRejected:Number(e.quantity_rejected),unit:e.unit,receptionId:e.reception_id})),
     events: rows(events).map(event => ({id: event.id, from: event.from_status, to: event.to_status, reason: event.reason, actor: event.actor_name, createdAt: event.created_at})),
     receptions: rows(receptions).map(reception => ({id: reception.id, status: reception.status, receivedAt: reception.received_at, notes: reception.notes, createdAt: reception.created_at}))
   };
