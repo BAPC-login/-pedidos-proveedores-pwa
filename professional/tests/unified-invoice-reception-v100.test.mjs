@@ -14,7 +14,7 @@ assert.match(orders,/Ingresar factura \/ recepcionar/,'card primary CTA must ent
 assert.match(orders,/data-v32-order-share/,'card always provides share');
 assert.match(orders,/data-v32-order-preview/,'card always provides preview');
 assert.doesNotMatch(orders,/Control opcional ·/,'no approval/send/confirm workflow in menu');
-assert.doesNotMatch(detail,/actions\.push\('<button class="btn primary" id="v30Reception"/,'no duplicate reception CTA in detail');
+assert.equal((detail.match(/actions\.push\('<button class="btn primary" id="v30Reception"/g)||[]).length,1,'one explicit receipt CTA after invoice or without invoice');
 assert.match(detail,/NuvastoMultiInvoice\?\.open/,'detail invoice button uses current invoice queue');
 
 assert.match(review,/function supplierItems\(/,'invoice lines use full supplier catalog');
@@ -40,7 +40,8 @@ assert.match(worker,/rejectedUnits/,'backend persists reported rejections');
 assert.match(worker,/createReceptionV13/,'only canonical reception creates a record');
 const e2e=file('../tests/development-unified-invoice-reception-v100.mjs');
 const workflow=file('../../.github/workflows/deploy-development.yml');
-assert.match(e2e,/^assert.match\(new URL\(base\)\.hostname/m,'destructive E2E is DEV only');
+assert.match(e2e,/if\(process\.env\.NUVASTO_LOCAL_ONLY==='1'\)await assertLocalOnly\(base\)/,'destructive E2E must verify synthetic local runtime');
+assert.match(e2e,/else assert\.equal\(new URL\(base\)\.origin,'https:\/\/pedidos-pro-ai-dev\.botreservasmultilocal\.workers\.dev'/,'destructive E2E must reject all other origins');
 assert.match(e2e,/markReceived:true/,'E2E checks invoice-driven receiving');
 assert.match(e2e,/receivedUnits:1,rejectedUnits:1/,'E2E checks extra rejects');
 assert.match(e2e,/\/finalize/,'E2E closes received order');

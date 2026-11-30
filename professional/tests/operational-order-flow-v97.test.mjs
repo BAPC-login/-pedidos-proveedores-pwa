@@ -19,7 +19,8 @@ assert.ok(!canTransition('requested','closed')&&!canTransition('draft','closed')
 assert.match(detail,/Factura pendiente · no bloquea el cierre/);
 assert.match(detail,/Puedes adjuntar la factura posteriormente desde Historial/);
 assert.doesNotMatch(detail,/if\(!invoiceCount\)\{[\s\S]{0,300}openInvoiceAnalysisV30/);
-assert.match(detail,/invoices\.length===0\)actions\.push/);
+assert.match(detail,/!editing&&order\.status!=='cancelled'&&cap\.invoices\?\.upload/,'late document attachment remains available after closure');
+assert.match(detail,/id="v112LinkInvoice"/,'registered invoice can be linked without uploading again');
 assert.doesNotMatch(detail,/await navigate\('dashboard'\)/);
 assert.doesNotMatch(detail,/await navigate\('history'\)/);
 assert.doesNotMatch(orders,/Control opcional · \$\{label\}/,'manual approval transitions do not appear in the operational menu');

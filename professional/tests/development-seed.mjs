@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertLocalOnly} from './local-only-guard.mjs';
 
 const base=(process.env.NUVASTO_BASE_URL||'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev').replace(/\/$/,'');
 const email=String(process.env.NUVASTO_E2E_EMAIL||'e2e@nuvasto.dev').trim().toLowerCase();
@@ -6,7 +7,8 @@ const password=String(process.env.NUVASTO_E2E_PASSWORD||'');
 const bootstrapToken=String(process.env.NUVASTO_BOOTSTRAP_TOKEN||'');
 const host=new URL(base).hostname;
 
-assert.ok(/pedidos-pro-ai-dev\./.test(host),'development seed refuses to run outside the DEV Worker');
+if(process.env.NUVASTO_LOCAL_ONLY==='1')await assertLocalOnly(base);
+else assert.equal(new URL(base).origin,'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev','development seed refuses to run outside the DEV Worker');
 assert.equal(email,'e2e@nuvasto.dev','development seed only accepts the reserved QA identity');
 if(!password||!bootstrapToken){console.log('development seed NOT CONFIGURED');process.exit(0)}
 

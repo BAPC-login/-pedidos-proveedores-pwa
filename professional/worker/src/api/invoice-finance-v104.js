@@ -1,3 +1,4 @@
+import {financeActor,invoiceVisibility,signedSql,signedAmount} from './finance-scope-v111.js';
 import {HttpError} from '../core.js';
 const rows=result=>result?.results||[];
 const num=value=>Number(value||0);
@@ -6,20 +7,15 @@ function checkDate(value){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value+'T12:00:00Z'))||new Date(value+'T12:00:00Z').toISOString().slice(0,10)!==value)throw new HttpError(400,'Fecha inválida','invalid_date');
   return value;
 }
-function scope(actor){
-  if(actor.locationScope?.includes?.('*'))return{where:'1=1',params:[]};
-  const ids=(actor.locationScope||[]).filter(Boolean);
-  if(!ids.length)return{where:'1=0',params:[]};
-  return{where:'EXISTS (SELECT 1 FROM invoice_location_links sc WHERE sc.invoice_id=i.id AND sc.org_id=i.org_id AND sc.location_id IN ('+ids.map(()=>'?').join(',')+'))',params:ids};
-}
 export async function listFinanceInvoicesV104(env,actor,url){
+  actor=await financeActor(env,actor);
   const qp=url.searchParams,supplierId=String(qp.get('supplierId')||''),from=checkDate(qp.get('from')||''),to=checkDate(qp.get('to')||''),invoiceNumber=String(qp.get('invoiceNumber')||'').trim().slice(0,80),q=String(qp.get('q')||'').trim().slice(0,160);
   const contextSql="(SELECT pn.note FROM procurement_context_notes pn WHERE pn.org_id=i.org_id AND pn.entity_kind='invoice' AND pn.entity_id=i.id ORDER BY pn.version_id DESC LIMIT 1)";
   if(from&&to&&from>to)throw new HttpError(400,'Rango de fechas invertido','invalid_date_range');
-  const page=Math.min(10000,Math.max(1,Math.floor(Number(qp.get('page')||1))||1)),limit=50,sc=scope(actor);
-  const where="i.org_id=? AND "+sc.where+" AND (?='' OR i.supplier_id=?) AND (?='' OR date(i.invoice_date)>=date(?)) AND (?='' OR date(i.invoice_date)<=date(?)) AND (?='' OR i.invoice_number LIKE '%'||?||'%') AND (?='' OR i.invoice_number LIKE '%'||?||'%' COLLATE NOCASE OR EXISTS(SELECT 1 FROM suppliers sf WHERE sf.org_id=i.org_id AND sf.id=i.supplier_id AND sf.name LIKE '%'||?||'%' COLLATE NOCASE) OR EXISTS(SELECT 1 FROM invoice_order_links io JOIN orders oo ON oo.id=io.order_id AND oo.org_id=io.org_id WHERE io.org_id=i.org_id AND io.invoice_id=i.id AND oo.folio LIKE '%'||?||'%' COLLATE NOCASE) OR "+contextSql+" LIKE '%'||?||'%' COLLATE NOCASE)";
-  const args=[actor.orgId,...sc.params,supplierId,supplierId,from,from,to,to,invoiceNumber,invoiceNumber,q,q,q,q,q];
-  const count=await env.DB.prepare('SELECT COUNT(*) total,COALESCE(SUM(i.gross_total),0) gross FROM invoices i WHERE '+where).bind(...args).first();
+  const page=Math.min(10000,Math.max(1,Math.floor(Number(qp.get('page')||1))||1)),limit=50,sc=invoiceVisibility(actor);
+  const where="i.org_id=? AND "+sc.where+" AND (?='' OR i.supplier_id=?) AND (?='' OR date(i.invoice_date)>=date(?)) AND (?='' OR date(i.invoice_date)<=date(?)) AND (?='' OR i.invoice_number LIKE '%'||?||'%') AND (?='' OR i.invoice_number LIKE '%'||?||'%' COLLATE NOCASE OR EXISTS(SELECT 1 FROM suppliers sf WHERE sf.org_id=i.org_id AND sf.id=i.supplier_id AND sf.name LIKE '%'||?||'%' COLLATE NOCASE) OR EXISTS(SELECT 1 FROM invoice_order_links io JOIN orders oo ON oo.id=io.order_id AND oo.org_id=io.org_id WHERE io.org_id=i.org_id AND io.invoice_id=i.id AND oo.folio LIKE '%'||?||'%' COLLATE NOCASE) OR "+contextSql+" LIKE '%'||?||'%' COLLATE NOCASE OR EXISTS(SELECT 1 FROM invoice_order_links io JOIN procurement_context_notes pn ON pn.org_id=io.org_id AND pn.entity_kind='order' AND pn.entity_id=io.order_id WHERE io.org_id=i.org_id AND io.invoice_id=i.id AND pn.version_id=(SELECT MAX(lat.version_id) FROM procurement_context_notes lat WHERE lat.org_id=pn.org_id AND lat.entity_kind='order' AND lat.entity_id=pn.entity_id) AND pn.note LIKE '%'||?||'%' COLLATE NOCASE))";
+  const args=[actor.orgId,...sc.params,supplierId,supplierId,from,from,to,to,invoiceNumber,invoiceNumber,q,q,q,q,q,q];
+  const count=await env.DB.prepare('SELECT COUNT(*) total,COALESCE(SUM(CASE WHEN i.status=\'void\' THEN 0 ELSE '+signedSql('i.document_type','i.gross_total')+' END),0) gross FROM invoices i WHERE '+where).bind(...args).first();
   const query="SELECT i.id,i.supplier_id,i.invoice_number,i.document_type,i.invoice_date,i.gross_total,i.status,i.validation_status,i.payment_status,i.created_at, s.name supplier_name, f.storage_key pdf_key,f.file_name pdf_name, "+contextSql+" context_note, "+
     "(SELECT GROUP_CONCAT(DISTINCT l.name) FROM invoice_location_links il JOIN locations l ON l.id=il.location_id AND l.org_id=il.org_id WHERE il.invoice_id=i.id AND il.org_id=i.org_id) location_names, "+
     "(SELECT GROUP_CONCAT(DISTINCT o.folio) FROM invoice_order_links iol JOIN orders o ON o.id=iol.order_id AND o.org_id=iol.org_id WHERE iol.invoice_id=i.id AND iol.org_id=i.org_id) order_folios, "+
@@ -35,7 +31,7 @@ export async function listFinanceInvoicesV104(env,actor,url){
     const paymentStatus=raw==='paid'||scheduled==='paid'?'paid':raw==='disputed'||scheduled==='disputed'?'disputed':
       i.due_date&&i.due_date<today?'overdue':scheduled==='scheduled'?'scheduled':'pending';
     return{id:i.id,supplierId:i.supplier_id,supplierName:i.supplier_name,invoiceNumber:i.invoice_number,documentType:i.document_type,
-      invoiceDate:i.invoice_date,grossTotal:num(i.gross_total),status:i.status,validationStatus:i.validation_status||'',paymentStatus,
+      invoiceDate:i.invoice_date,grossTotal:num(i.gross_total),signedGrossTotal:i.status==='void'?0:signedAmount(i.document_type,i.gross_total),status:i.status,validationStatus:i.validation_status||'',paymentStatus,
       dueDate:i.due_date||'',pdfKey:i.pdf_key||'',pdfName:i.pdf_name||'',locations:i.location_names||'',orderFolios:i.order_folios||'',contextNote:i.context_note||'',
       lineCount:num(i.line_count),createdAt:i.created_at};
   });
@@ -48,9 +44,10 @@ export function priceVariationV104(current,prior){
     hasHistory:true,supplierId:prior.supplier_id||'',supplierName:prior.supplier_name||''};
 }
 export async function getInvoicePriceImpactV104(env,actor,id){
+  actor=await financeActor(env,actor,{organizationWide:true});
   const i=await env.DB.prepare("SELECT i.id,i.org_id,i.supplier_id,i.invoice_number,i.invoice_date,i.created_at,i.gross_total,s.name supplier_name FROM invoices i JOIN suppliers s ON s.id=i.supplier_id AND s.org_id=i.org_id WHERE i.id=? AND i.org_id=?").bind(id,actor.orgId).first();
   if(!i)throw new HttpError(404,'Factura no encontrada','not_found');
-  const sc=scope(actor);
+  const sc=invoiceVisibility(actor);
   if(!await env.DB.prepare('SELECT 1 ok FROM invoices i WHERE i.id=? AND i.org_id=? AND '+sc.where).bind(id,actor.orgId,...sc.params).first())throw new HttpError(403,'Sin acceso a esta factura','forbidden');
   const lines=rows(await env.DB.prepare("SELECT il.id,il.product_id,il.source_description,il.gross_unit_price,il.total_units,p.name product_name FROM invoice_lines il LEFT JOIN products p ON p.id=il.product_id AND p.org_id=? WHERE il.invoice_id=? ORDER BY il.created_at,il.id").bind(actor.orgId,id).all());
   const results=[];

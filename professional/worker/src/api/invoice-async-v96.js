@@ -33,7 +33,7 @@ async function membershipActor(env,job){
 }
 async function runOne(env,job){
   const timestamp=now(),claimed=await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status='processing',attempts=attempts+1,
-    started_at=?,updated_at=? WHERE id=? AND status IN ('queued','retry')`).bind(timestamp,timestamp,job.id).run();
+    started_at=?,updated_at=? WHERE id=? AND status IN ('queued','retry') AND attempts=?`).bind(timestamp,timestamp,job.id,job.attempts).run();
   if(!Number(claimed.meta?.changes||0))return false;
   try{
     const actor=await membershipActor(env,job);
@@ -68,18 +68,18 @@ async function runOne(env,job){
     const xmlProcessed=processInternalInvoiceXml(analysis,xml);
     const xmlValidation=xmlProcessed.internalXmlValidation;
     const structured=await storeBytes(env,actor,{bytes:new TextEncoder().encode(xml),
-      fileName:'factura-estructurada-'+job.id+'.xml',contentType:'application/xml',
+      fileName:'factura-estructurada-'+job.id+'-intento-'+(Number(job.attempts||0)+1)+'.xml',contentType:'application/xml',
       purpose:'invoice-internal-xml',entityType:'order',entityId:job.order_id,documentKind:'invoice_extraction_v96'});
     const result={analysis:{...xmlProcessed,structuredXml:{id:structured.id,key:structured.key,origin:'photo-derived-not-sii-dte',...xmlValidation},
       originalDteCheck:originalDteCheck?{verified:originalDteCheck.verified,discrepancies:originalDteCheck.discrepancies,
         folio:originalDteCheck.originalDte.folio,total:originalDteCheck.originalDte.total}:null}};
     const state=analysis.degraded?'needs_review':'completed',ended=now();
     await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status=?,result_json=?,error_message='',updated_at=?,completed_at=?
-      WHERE id=? AND status='processing'`).bind(state,JSON.stringify(result),ended,ended,job.id).run();
+      WHERE id=? AND status='processing' AND attempts=?`).bind(state,JSON.stringify(result),ended,ended,job.id,Number(job.attempts||0)+1).run();
   }catch(error){
     const next=Number(job.attempts||0)+1>=3?'failed':'retry';
     await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status=?,error_message=?,updated_at=?,available_at=?
-      WHERE id=? AND status='processing'`).bind(next,String(error.message||error).slice(0,500),now(),new Date(Date.now()+120000).toISOString(),job.id).run();
+      WHERE id=? AND status='processing' AND attempts=?`).bind(next,String(error.message||error).slice(0,500),now(),new Date(Date.now()+120000).toISOString(),job.id,Number(job.attempts||0)+1).run();
     console.error('invoice_async_processing_failed',job.id,String(error.message||error));
   }
   return true;

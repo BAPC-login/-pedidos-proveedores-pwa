@@ -1,3 +1,3 @@
 // GENERATED from professional/release.json. Do not edit by hand.
-export const PLATFORM_RELEASE='2026.11.29.110';
-export const ARCHITECTURE_GENERATION=110;
+export const PLATFORM_RELEASE='2026.11.29.112';
+export const ARCHITECTURE_GENERATION=112;

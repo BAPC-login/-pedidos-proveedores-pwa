@@ -13,7 +13,8 @@ assert.deepEqual(priceVariationV104(900,{gross_unit_price:1000,supplier_id:'a',s
 assert.deepEqual(priceVariationV104(1100,{gross_unit_price:1000,supplier_id:'b',supplier_name:'Proveedor B'}),
   {previousPrice:1000,delta:100,percent:10,hasHistory:true,supplierId:'b',supplierName:'Proveedor B'});
 assert.equal(priceVariationV104(500,{gross_unit_price:0}).percent,0,'zero historical unit price avoids division by zero');
-assert.match(backend,/invoice_location_links sc/,'financial invoice list must enforce location scope');
+assert.match(backend,/invoiceVisibility\(actor/,'financial invoice list must enforce location scope');
+assert.match(read('../worker/src/api/finance-scope-v111.js'),/NOT EXISTS/,'restricted users must not see invoices linked outside their scope');
 assert.match(backend,/i.org_id=\?/,'finance list is tenant-scoped');
 assert.match(backend,/invoiceNumber/,'invoice number filter supported');
 assert.match(backend,/supplierId/,'supplier filter supported');

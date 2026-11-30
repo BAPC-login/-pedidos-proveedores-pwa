@@ -10,6 +10,10 @@ on:
         type: choice
         options: [none, dry_run, apply]
         default: none
+      run_ai_canary:
+        description: 'Opt in to existing external Gemini API usage (requires budget approval)'
+        type: boolean
+        default: false
 permissions: {contents: read, statuses: write}
 concurrency: {group: deploy-nuvasto-development, cancel-in-progress: true}
 jobs:
@@ -202,7 +206,7 @@ jobs:
 
       - name: Real invoice AI canary on DEV
         id: ai_canary
-        if: steps.seed.outputs.configured == 'true' && steps.secrets.outputs.configured == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.run_ai_canary == true && steps.seed.outputs.configured == 'true' && steps.secrets.outputs.configured == 'true'
         working-directory: professional
         env:
           NUVASTO_BASE_URL: 'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev'
@@ -217,7 +221,7 @@ jobs:
         run: |
           if [ "${{ steps.candidate.outcome }}" = "success" ] && [ "${{ steps.deploy.outcome }}" = "success" ] && [ "${{ steps.ip_hash_salt.outcome }}" = "success" ] && [ "${{ steps.verify.outcome }}" = "success" ] && [ "${{ steps.seed.outcome }}" != "failure" ] && [ "${{ steps.e2e.outcome }}" != "failure" ] && [ "${{ steps.branding_e2e.outcome }}" != "failure" ] && [ "${{ steps.supplier_e2e.outcome }}" != "failure" ] && [ "${{ steps.unified_invoice_e2e.outcome }}" != "failure" ] && [ "${{ steps.browser_smoke.outcome }}" = "success" ] && [ "${{ steps.qa_catalog_preview.outcome }}" != "failure" ] && [ "${{ steps.qa_catalog_import.outcome }}" != "failure" ] && [ "${{ steps.ai_canary.outcome }}" != "failure" ]; then
             state=success
-            if [ "${{ steps.seed.outputs.configured }}" = "true" ] && [ "${{ steps.secrets.outputs.configured }}" = "true" ]; then description='Nuvasto DEV · current UI + operación + proveedores + logos + IA OK'; else description='Nuvasto DEV current verificado; cobertura opcional incompleta'; fi
+            if [ "${{ steps.ai_canary.outcome }}" = "success" ]; then description='Nuvasto DEV · operación, navegador e IA OK'; else description='Nuvasto DEV · operación y navegador OK; IA externa no ejecutada'; fi
           else
             state=failure
             description='Nuvasto DEV no quedó listo'

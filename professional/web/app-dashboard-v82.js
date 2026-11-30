@@ -1,6 +1,7 @@
 import {$,$$,esc,state,api,money} from './app-core.js';
 import {bindDynamic} from './app-actions.js';
 import {openModal} from './app-modal.js';
+import {openRoute} from './app-router.js';
 import {registerRouteRenderer} from './app-router-v14.js';
 
 let metaCache=null,metaIdentity='',loadGeneration=0;
@@ -43,9 +44,9 @@ function panel(title,description,body,full=false){return`<article class="v82-pan
 function kpi(label,value,detail,className=''){return`<article class="v82-kpi ${className}"><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></article>`}
 function renderSummary(analytics,finance){
   const m=analytics.metrics||{},delta=Number(m.monthDeltaPct||0),f=finance?.metrics||null,cards=[];
-  cards.push(kpi('Compra facturada',money(m.spend||0),`${Number(m.invoiceCount||0)} factura${Number(m.invoiceCount||0)===1?'':'s'}`,'primary'));
+  if(analytics.financeVisible!==false)cards.push(kpi('Compra facturada',money(m.spend||0),`${Number(m.invoiceCount||0)} factura${Number(m.invoiceCount||0)===1?'':'s'}`,'primary'));
   if(f){cards.push(kpi('Fondos transferidos',money(f.transferred||0),`${Number(f.transferDocuments||0)} movimiento${Number(f.transferDocuments||0)===1?'':'s'} en el período`,'positive'));cards.push(kpi('Saldo por pagar',money(f.outstanding||0),`${Number(f.outstandingDocuments||0)} documento${Number(f.outstandingDocuments||0)===1?'':'s'} abierto${Number(f.outstandingDocuments||0)===1?'':'s'}`));cards.push(kpi('Comprometido',money(f.committed||0),`${Number(f.openOrders||0)} pedido${Number(f.openOrders||0)===1?'':'s'} abierto${Number(f.openOrders||0)===1?'':'s'}`));cards.push(kpi('Próximos 60 días',money(f.next60Days||0),`${Number(f.next60Documents||0)} vencimiento${Number(f.next60Documents||0)===1?'':'s'}`,'attention'));cards.push(kpi('Vencido',money(f.overdue||0),`${Number(f.overdueDocuments||0)} documento${Number(f.overdueDocuments||0)===1?'':'s'}`,'danger'))}
-  cards.push(kpi('Pedidos',String(Number(m.orders||0)),`${Number(m.received||0)} recibidos · ${Number(m.pending||0)} pendientes`));cards.push(kpi('Variación',`${delta>0?'+':''}${delta}%`,'vs. mes anterior',delta>0?'attention':delta<0?'positive':''));
+  cards.push(kpi('Pedidos',String(Number(m.orders||0)),`${Number(m.received||0)} recibidos · ${Number(m.pending||0)} pendientes`));if(analytics.financeVisible!==false)cards.push(kpi('Variación',`${delta>0?'+':''}${delta}%`,'vs. mes anterior',delta>0?'attention':delta<0?'positive':''));
   return`<section class="v82-kpis">${cards.join('')}</section>`;
 }
 function renderData(analytics,finance){
@@ -59,9 +60,11 @@ function renderData(analytics,finance){
     {title:'Gasto por categoría',detail:'Importes de líneas de factura vinculadas; principales 12.',items:analytics.categorySpend||[],label:'category',value:'spend',format:money},
     {title:'Facturas asociadas a centros',detail:'Importes asociados; una factura puede estar vinculada a varios centros y los totales no son sumables.',items:analytics.costCenterSpend||[],label:'name',value:'spend',format:money}
   ];
+  if(analytics.financeVisible===false)groups.splice(2);
   const ranking=(group,limit)=>'<div class="v82-bars">'+(group.items.slice(0,limit).map((item,index)=>'<div style="display:flex;gap:8px;justify-content:space-between;align-items:flex-start"><span style="overflow-wrap:anywhere;min-width:0">'+(index+1)+'. '+esc(item[group.label]||'Sin nombre')+'</span><strong style="white-space:nowrap">'+esc(group.format(Number(item[group.value]||0)))+'</strong></div>').join('')||'<div class="v82-note">Sin datos para estos filtros.</div>')+'</div>';
   const groupPanels=groups.map((g,index)=>panel(g.title,g.detail,ranking(g,3)+'<button type="button" class="btn" style="margin-top:12px;width:100%" data-v105-rank="'+index+'">Ver detalle</button>')).join('');
-  target.innerHTML=`${renderSummary(analytics,finance)}<section class="v82-panels">${panel('Estadística descriptiva de facturas','Facturas con importe positivo en el período.', '<section class="v82-kpis">'+metrics.map(([label,value])=>kpi(label,value,'')).join('')+'</section>',true)}${panel('Evolución de compras','Compra facturada por mes.',lineChart(analytics.monthly),true)}${panel('Flujo financiero','Transferencias realizadas frente a cargos con vencimiento.',cashFlow(finance),true)}${panel('Estado operacional','Pedidos según etapa del flujo.',statusGrid(analytics.statusBreakdown))}${groupPanels}</section>`;
+  target.innerHTML=`${renderSummary(analytics,finance)}<section class="v82-panel"><h3>Acciones operacionales</h3><div class="v82-filter-actions"><button type="button" class="btn" data-v111-open="receiving">Recibir pedidos</button><button type="button" class="btn" data-v111-open="history">Buscar historial</button><button type="button" class="btn" data-v111-open="catalog">Buscar productos</button>${state.me?.features?.purchaseContexts?'<button type="button" class="btn" data-v111-open="events">Eventos y presupuestos</button>':''}</div></section><section class="v82-panels">${analytics.financeVisible===false?'':panel('Estadística descriptiva de facturas','Facturas con importe positivo en el período.', '<section class="v82-kpis">'+metrics.map(([label,value])=>kpi(label,value,'')).join('')+'</section>',true)}${analytics.financeVisible===false?'':panel('Evolución de compras','Compra facturada neta de notas de crédito por mes.',lineChart(analytics.monthly),true)}${finance?panel('Flujo financiero','Transferencias realizadas frente a cargos con vencimiento.',cashFlow(finance),true):''}${panel('Estado operacional','Pedidos según etapa del flujo.',statusGrid(analytics.statusBreakdown))}${groupPanels}</section>`;
+  target.querySelectorAll('[data-v111-open]').forEach(button=>button.onclick=()=>openRoute(button.dataset.v111Open));
   target.querySelectorAll('[data-v105-rank]').forEach(button=>button.onclick=()=>{const g=groups[Number(button.dataset.v105Rank)];if(g)openModal({eyebrow:'ESTADÍSTICAS',title:g.title,subtitle:g.detail,size:'large',hideSubmit:true,body:ranking(g,g.items.length)})});
 }
 function params(){const form=$('#v82DashboardFilters'),query=new URLSearchParams();if(!form)return query;new FormData(form).forEach((value,key)=>{if(value)query.set(key,String(value))});return query}
