@@ -44,7 +44,15 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('catalog')});
     await page.locator('#v32CatalogContent .v32-product-card').first().waitFor({state:'visible',timeout:30000});
     await page.locator('#v32NewProduct').click();await page.getByRole('heading',{name:'Nuevo producto'}).waitFor({state:'visible'});
-    await page.locator('#modalClose').click();
+    const newName='QA producto navegador '+Date.now();
+    await page.locator('#modalBody input[name="name"]').fill(newName);
+    await page.locator('#modalBody select[name="supplierId"]').selectOption({index:1});
+    await page.locator('#modalBody input[name="costCenterIds"]').first().check();
+    await page.locator('#modalSubmit').click();
+    await page.locator('#modal').waitFor({state:'hidden',timeout:30000});
+    await page.locator('#v32CatalogSearch').fill(newName);
+    await page.locator('#v32CatalogContent .v32-product-card').filter({hasText:newName}).waitFor({state:'visible',timeout:30000});
+    await page.locator('#v32CatalogSearch').fill('');
     await page.locator('[data-v32-view="matrix"]').click();await page.locator('.v32-matrix').waitFor({state:'visible'});
     await page.locator('[data-v32-view="list"]').click();await page.locator('[data-v32-suppliers]').first().click();await page.locator('[data-v32-supplier-link]').first().waitFor({state:'visible'});await page.locator('#modalClose').click();
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('audit')});
