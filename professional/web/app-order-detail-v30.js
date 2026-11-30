@@ -30,7 +30,7 @@ export async function openReception(order,invoices=[]){
   const items=order.items.filter(item=>pending(item)>0);
   const catalog=await api('/api/catalog/products?'+new URLSearchParams({supplierId:order.supplierId,costCenterId:order.costCenterId||'',limit:'100'}),{fresh:true}).catch(()=>({products:[]}));
   const orderedIds=new Set(order.items.map(i=>i.productId));let extrasCatalog=(catalog.products||[]).filter(p=>p.active&&!orderedIds.has(p.id)&&p.suppliers?.some(s=>s.supplierId===order.supplierId));
-  if(!items.length&&!extrasCatalog.length)return toast('Este pedido no tiene cantidades pendientes ni extras disponibles','error');
+  
   const hasLinkedInvoice=invoices.some(invoice=>String(invoice.status||'').toLowerCase()!=='void');
   // El cotejo existente retorna cantidades facturadas en unidades físicas.
   // La presentación las convierte al formato pedido, descuenta lo ya recibido y limita lo sugerido al pendiente.
@@ -53,6 +53,7 @@ export async function openReception(order,invoices=[]){
       });
       const extraItems=$$('[data-v113-extra]').map(row=>({productId:row.dataset.v113Extra,quantityAccepted:Number(row.querySelector('input').value),quantityRejected:0}));
       if(extraItems.some(i=>!Number.isFinite(i.quantityAccepted)||i.quantityAccepted<=0))throw Error('Ingresa cantidades positivas para los extras');
+      if(!receptionItems.length&&!extraItems.length)throw Error('Agrega al menos un producto para recepcionar');
       const zero=extraItems.length===0&&!receptionItems.some(item=>item.quantityAccepted>0||item.quantityRejected>0);
       if(zero&&!confirm('¿Confirmas que no llegó ningún producto? Se registrará una recepción con faltantes, no un ingreso de stock.'))return;
       const receivedAt=String(form.get('receivedAt')||'').slice(0,10),today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago'}).format(new Date());
