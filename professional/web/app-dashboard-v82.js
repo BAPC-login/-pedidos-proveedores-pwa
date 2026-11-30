@@ -1,4 +1,4 @@
-import {$,$,esc,state,api,money,toast,date} from './app-core.js';
+import {$,$$,esc,state,api,money,toast,date} from './app-core.js';
 import {bindDynamic} from './app-actions.js';
 import {openModal,closeModal} from './app-modal.js';
 import {openRoute} from './app-router.js';
