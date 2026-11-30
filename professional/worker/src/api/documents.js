@@ -333,10 +333,13 @@ export async function getFile(env, actor, key) {
 export async function auditLog(env, actor, url) {
   assertMinimumRole(actor.role, ROLES.ADMIN);
   const limit = Math.min(500, Math.max(1, integer(url.searchParams.get('limit'), {min: 1, max: 500, fallback: 100})));
+  const group=String(url.searchParams.get('group')||''),offset=Math.min(100000,Math.max(0,Number.parseInt(url.searchParams.get('offset')||'0',10)||0));
+  const production="(entity_type IN ('order','order_batch','order_file','reception','invoice','payment','payment_document','approval','purchase_context') OR action LIKE 'order.%' OR action LIKE 'reception.%' OR action LIKE 'invoice.%' OR action LIKE 'payment.%')";
+  const predicate=group==='production'?production:group==='configuration'?'NOT '+production:'1=1';
   const result = await env.DB.prepare(`
     SELECT id, actor_user_id, actor_email, action, entity_type, entity_id, metadata_json, created_at
-    FROM audit_logs WHERE org_id = ? ORDER BY created_at DESC LIMIT ?
-  `).bind(actor.orgId, limit).all();
+    FROM audit_logs WHERE org_id = ? AND ${predicate} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?
+  `).bind(actor.orgId, limit,offset).all();
   return rows(result).map(row => ({
     id: row.id,
     actorUserId: row.actor_user_id,
