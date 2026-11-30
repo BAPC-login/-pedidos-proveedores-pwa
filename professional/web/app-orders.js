@@ -153,7 +153,6 @@ export async function renderOrdersHistoryV32(mode='orders'){
         try{
           if(history)return await openOrderDetail(order.id);
           if(order.status==='draft')return await detailAction(order.id,'#v30EmitOrder');
-          if(window.NuvastoMultiInvoice?.open)return await window.NuvastoMultiInvoice.open({orderId:order.id,returnToHistory:false});
           await openOrderDetail(order.id);
         }catch(error){toast(error.message,'error')}
       });
