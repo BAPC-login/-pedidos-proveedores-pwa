@@ -26,9 +26,11 @@ async function linkInvoiceExisting(order){
  paint(first);input.oninput=()=>{clearTimeout(timer);const current=++serial;timer=setTimeout(async()=>{try{const data=await load(input.value.trim());if(target.isConnected&&current===serial)paint(data)}catch(e){if(target.isConnected&&current===serial)target.textContent=e.message}},200)};
 }
 
-async function openReception(order,invoices=[]){
+export async function openReception(order,invoices=[]){
   const items=order.items.filter(item=>pending(item)>0);
-  if(!items.length)return toast('Este pedido ya no tiene cantidades pendientes','error');
+  const catalog=(await api('/api/catalog/products?supplierId='+encodeURIComponent(order.supplierId)+'&limit=100',{fresh:true}));
+  const orderedIds=new Set(order.items.map(i=>i.productId));let extrasCatalog=(catalog.products||[]).filter(p=>p.active&&!orderedIds.has(p.id)&&p.suppliers?.some(s=>s.supplierId===order.supplierId));
+  if(!items.length&&!extrasCatalog.length)return toast('Este pedido no tiene cantidades pendientes ni extras disponibles','error');
   const hasLinkedInvoice=invoices.some(invoice=>String(invoice.status||'').toLowerCase()!=='void');
   // El cotejo existente retorna cantidades facturadas en unidades físicas.
   // La presentación las convierte al formato pedido, descuenta lo ya recibido y limita lo sugerido al pendiente.
@@ -39,7 +41,7 @@ async function openReception(order,invoices=[]){
   const receptionKey=crypto.randomUUID();
   openModal({eyebrow:'RECEPCIÓN',title:order.folio,
     subtitle:order.supplierName+' · ajusta las cantidades y despliega incidencias solo cuando corresponda.',
-    size:'large',body:renderCompactReception(items,comparison?.items||[],hasLinkedInvoice),
+    size:'large',body:`<div class="v30-inline-notice"><strong>Factura ${hasLinkedInvoice?'vinculada':'opcional'}</strong><p>Recepciona aunque todavía no tengas factura. Puedes adjuntarla después.</p><button class="btn" type="button" id="v113ReceiptInvoice">${hasLinkedInvoice?'Adjuntar otra factura':'Adjuntar factura (opcional)'}</button></div>`+renderCompactReception(items,comparison?.items||[],hasLinkedInvoice)+`<section class="v96-reception-general"><strong>Productos extra</strong><p>Productos que llegaron fuera del pedido original.</p><input type="search" id="v113ExtraSearch" placeholder="Buscar en catálogo del proveedor"><select id="v113ExtraProduct" aria-label="Producto extra"></select><button type="button" class="btn" id="v113AddExtra">Agregar extra</button><div id="v113ExtraRows"></div></section>`,
     submitLabel:'Confirmar recepción',onSubmit:async form=>{
       const rows=$$('[data-reception-line]');
       const receptionItems=rows.map(row=>{
@@ -49,21 +51,28 @@ async function openReception(order,invoices=[]){
         if(accepted+rejected>maximum&&type!=='overage')throw new Error('La suma supera lo pendiente en '+row.querySelector('.v96-reception-name').textContent+'. Marca “Excedente” cuando corresponda.');
         return{orderItemId:row.dataset.receptionLine,quantityAccepted:accepted,quantityRejected:rejected,qualityType:type||((accepted+rejected<maximum)?'missing':''),qualityNote:row.querySelector('[name=qualityNote]').value,rejectionReason:row.querySelector('[name=qualityNote]').value,lotNumber:row.querySelector('[name=lotNumber]').value,expiresAt:row.querySelector('[name=expiresAt]').value||null,temperature:row.querySelector('[name=temperature]').value};
       });
-      const zero=!receptionItems.some(item=>item.quantityAccepted>0||item.quantityRejected>0);
+      const extraItems=$('[data-v113-extra]').map(row=>({productId:row.dataset.v113Extra,quantityAccepted:Number(row.querySelector('input').value),quantityRejected:0}));
+      if(extraItems.some(i=>!Number.isFinite(i.quantityAccepted)||i.quantityAccepted<=0))throw Error('Ingresa cantidades positivas para los extras');
+      const zero=extraItems.length===0&&!receptionItems.some(item=>item.quantityAccepted>0||item.quantityRejected>0);
       if(zero&&!confirm('¿Confirmas que no llegó ningún producto? Se registrará una recepción con faltantes, no un ingreso de stock.'))return;
       const receivedAt=String(form.get('receivedAt')||'').slice(0,10),today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago'}).format(new Date());
       const historicalDateConfirmed=Boolean(receivedAt&&receivedAt<today&&confirm('¿Confirmas la recepción histórica del '+receivedAt+'?'));
       if(receivedAt&&receivedAt<today&&!historicalDateConfirmed)return;
       for(let index=0;index<rows.length;index++){const file=rows[index].querySelector('[name=qualityPhoto]').files?.[0];if(file)receptionItems[index].photoFileId=await uploadQualityPhoto(file)}
       await api('/api/orders/'+encodeURIComponent(order.id)+'/receptions',{method:'POST',headers:{'Idempotency-Key':receptionKey},
-        json:{items:receptionItems,expectedRevision:order.revision,confirmNoDelivery:zero,historicalDateConfirmed,notes:form.get('notes'),receivedAt:receivedAt||undefined,deliveryNoteNumber:form.get('deliveryNoteNumber')},timeout:45000});
+        json:{items:receptionItems,extraItems,expectedRevision:order.revision,confirmNoDelivery:zero,historicalDateConfirmed,notes:form.get('notes'),receivedAt:receivedAt||undefined,deliveryNoteNumber:form.get('deliveryNoteNumber')},timeout:45000});
       toast('Recepción registrada · el pedido ya puede cerrarse');
       state.cache.orders=[];
       // No cambia la ruta ni vuelve a Home; conserva abierta la ficha del mismo pedido.
       await openOrderDetail(order.id);
     }
   });
-  $$('[data-v96-reception-toggle]').forEach(button=>button.addEventListener('click',()=>{
+  $('#v113ReceiptInvoice').onclick=()=>{if(confirm('¿Abrir factura? Las cantidades aún no guardadas se perderán.'))openInvoiceAnalysisV30({orderId:order.id}).catch(e=>toast(e.message,'error'))};
+  const extras=new Map(),select=$('#v113ExtraProduct'),search=$('#v113ExtraSearch');let serial=0,timer;
+  const fill=()=>{select.innerHTML='<option value="">Selecciona producto</option>'+extrasCatalog.filter(p=>!extras.has(p.id)).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(p.suppliers.find(s=>s.supplierId===order.supplierId)?.orderUnit||'unidad')+'</option>').join('')};
+  fill();search.oninput=()=>{clearTimeout(timer);const ticket=++serial;timer=setTimeout(async()=>{try{const result=await api('/api/catalog/products?'+new URLSearchParams({supplierId:order.supplierId,q:search.value,limit:'100'}),{fresh:true});if(ticket!==serial||!select.isConnected)return;extrasCatalog=(result.products||[]).filter(p=>p.active&&!orderedIds.has(p.id));fill()}catch(e){toast(e.message,'error')}},200)};
+  $('#v113AddExtra').onclick=()=>{const p=extrasCatalog.find(p=>p.id===select.value);if(!p||extras.has(p.id))return;extras.set(p.id,p);const row=document.createElement('div');row.className='v96-reception-row';row.dataset.v113Extra=p.id;row.innerHTML='<strong>'+esc(p.name)+' · '+esc(p.suppliers.find(s=>s.supplierId===order.supplierId)?.orderUnit||'unidad')+'</strong><input aria-label="Cantidad extra" type="number" min="0.001" step="0.001" value="1" required><button class="btn" type="button">Quitar</button>';row.querySelector('button').onclick=()=>{extras.delete(p.id);row.remove();fill()};$('#v113ExtraRows').append(row);fill()};
+  $('[data-v96-reception-toggle]').forEach(button=>button.addEventListener('click',()=>{
     const panel=document.getElementById(button.getAttribute('aria-controls'));
     if(!panel)return;
     const expanded=button.getAttribute('aria-expanded')==='true';
@@ -109,6 +118,7 @@ async function closeOperationalOrder(order,{invoiceCount=0}={}){
 }
 async function markNotPresented(order){if(!confirm(`¿Marcar ${order.folio} como “Proveedor no presentado”? Se archivará sin recepción y quedará identificado en Historial.`))return;await api(`/api/orders/${encodeURIComponent(order.id)}/transition`,{method:'POST',json:{status:'cancelled',reason:'Proveedor no presentado · pedido archivado sin recepción'}});toast('Pedido archivado como no presentado');state.cache.orders=[];await openOrderDetail(order.id)}
 
+export async function openReceptionForOrder(id){const [o,i]=await Promise.all([api('/api/orders/'+encodeURIComponent(id),{fresh:true}),api('/api/orders/'+encodeURIComponent(id)+'/invoices',{fresh:true})]);return openReception(o.order,i.invoices||[])}
 export async function openOrderDetail(id){
   const [orderPayload,documentPayload,invoicePayload,cap]=await Promise.all([api(`/api/orders/${encodeURIComponent(id)}`,{fresh:true}),api(`/api/documents?entityType=order&entityId=${encodeURIComponent(id)}`,{fresh:true}),api(`/api/orders/${encodeURIComponent(id)}/invoices`,{fresh:true}),loadCapabilitiesV30()]);
   const order=orderPayload.order,invoices=invoicePayload.invoices||[],summary={...order,batchId:order.batchId||'',invoiceCount:invoices.length,invoicedGrossTotal:invoices.filter(item=>item.status!=='void').reduce((sum,item)=>sum+(['61','NC','CREDIT_NOTE'].includes(String(item.documentType||item.document_type||'').toUpperCase())?-Math.abs(Number(item.grossTotal??item.gross_total??0)):Number(item.grossTotal??item.gross_total??0)),0)},documents=documentPayload.documents||[],status=currentState(summary,order),editing=status==='editing',terminal=['closed','cancelled'].includes(order.status),hasReception=Boolean(summary.lastReceivedAt||Number(summary.receptionCount||0)||(order.receptions||[]).some(item=>item.status==='completed')),fullyReceived=order.items.every(item=>pending(item)<=0),latest=documents.sort((a,b)=>Number(b.revision||0)-Number(a.revision||0))[0],actions=[],role=String(state.me?.user?.role||''),paymentRole=['owner','admin','finance'].includes(role),canNoShow=['owner','admin','approver','purchaser'].includes(role);
