@@ -31,7 +31,10 @@ jobs:
           RESTORE_DB="$dir/restore.sqlite" node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {DatabaseSync} from 'node:sqlite';
-          import {ensureSchema} from './professional/worker/src/schema.js';
+          import {registerHooks} from 'node:module';
+          import {readFileSync} from 'node:fs';
+          registerHooks({load(url,context,next){if(url.endsWith('.sql'))return{format:'module',shortCircuit:true,source:'export default '+JSON.stringify(readFileSync(new URL(url),'utf8'))};return next(url,context)}});
+          const {ensureSchema}=await import('./professional/worker/src/schema.js');
           const db=new DatabaseSync(process.env.RESTORE_DB);
           const names=()=>db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(r=>r.name);
           const before=names();
