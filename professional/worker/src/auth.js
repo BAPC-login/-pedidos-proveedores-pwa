@@ -18,6 +18,7 @@ import {
 } from './core.js';
 import {hashPassword, verifyPassword} from './password.js';
 
+export function requiredQaSlug(env,email){return String(env.ENVIRONMENT||'production').trim().toLowerCase()==='development'&&String(email||'').trim().toLowerCase()==='e2e@nuvasto.dev'?'nuvasto-qa':null;}
 const SESSION_TOUCH_INTERVAL_MS=10*60*1000;
 function safeJson(value, fallback) {try { return JSON.parse(value || ''); } catch { return fallback; }}
 function normalizedProfile(raw = {}, previous = {}) {return {jobTitle: optionalText(raw.jobTitle ?? previous.jobTitle, {max: 120}) || '',phone: optionalText(raw.phone ?? previous.phone, {max: 80}) || '',signatureName: optionalText(raw.signatureName ?? previous.signatureName, {max: 160}) || ''};}
@@ -60,6 +61,7 @@ export async function authenticate(request, env, {optional = false} = {}) {
     LIMIT 1
   `).bind(tokenHash).first();
   if (!row) throw new HttpError(401, 'La sesión fue revocada o no es válida', 'session_revoked');
+  const qaSlug=requiredQaSlug(env,row.email);if(qaSlug&&row.org_slug!==qaSlug)throw new HttpError(401,'Sesión QA fuera del entorno autorizado','qa_scope_mismatch');
   const lastSeenMs=Date.parse(String(row.last_seen_at||row.session_created_at||''))||0,nowMs=Date.now();
   if(nowMs-lastSeenMs>=SESSION_TOUCH_INTERVAL_MS)env.DB.prepare('UPDATE sessions SET last_seen_at=? WHERE id=?').bind(new Date(nowMs).toISOString(),row.session_id).run().catch(()=>{});
   return {sessionId: row.session_id,userId: row.user_id,orgId: row.org_id,email: row.email,displayName: row.display_name,profile: safeJson(row.profile_json, {}),role: row.role,locationScope: safeJson(row.location_scope, []),organization: {id: row.org_id, name: row.org_name, slug: row.org_slug, plan: row.plan},isPlatformOwner: Boolean(row.is_platform_owner)};
@@ -85,8 +87,8 @@ export async function bootstrap(request, env) {
 }
 
 export async function login(request, env) {
-  const body = await readJson(request),email = normalizeEmail(body.email);
-  const row = await env.DB.prepare(`SELECT u.id AS user_id,u.email,u.display_name,u.profile_json,u.password_salt,u.password_hash,u.active AS user_active,m.id AS membership_id,m.org_id,m.role,m.location_scope,m.active AS membership_active,o.name AS org_name,o.slug AS org_slug,o.plan,o.status AS org_status FROM users u JOIN memberships m ON m.user_id=u.id JOIN organizations o ON o.id=m.org_id WHERE u.email=? AND u.active=1 AND m.active=1 AND o.status='active' ORDER BY o.created_at ASC,CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END LIMIT 1`).bind(email).first();
+  const body = await readJson(request),email = normalizeEmail(body.email),qaSlug=requiredQaSlug(env,email);
+  const row = await env.DB.prepare(`SELECT u.id AS user_id,u.email,u.display_name,u.profile_json,u.password_salt,u.password_hash,u.active AS user_active,m.id AS membership_id,m.org_id,m.role,m.location_scope,m.active AS membership_active,o.name AS org_name,o.slug AS org_slug,o.plan,o.status AS org_status FROM users u JOIN memberships m ON m.user_id=u.id JOIN organizations o ON o.id=m.org_id WHERE u.email=? AND u.active=1 AND m.active=1 AND o.status='active' AND (? IS NULL OR o.slug=?) ORDER BY o.created_at ASC,CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END LIMIT 1`).bind(email,qaSlug,qaSlug).first();
   if (!row || !await verifyPassword(String(body.password || ''), row.password_salt, row.password_hash)) {await writeAudit(env, null, request, 'auth.login_failed', 'user', '', {email});throw new HttpError(401, 'Correo o contraseña incorrectos', 'invalid_credentials');}
   const session = await createSession(env, request, {userId: row.user_id, orgId: row.org_id}),actor = {userId: row.user_id, orgId: row.org_id, email: row.email, role: row.role};await writeAudit(env, actor, request, 'auth.login', 'session', session.sessionId);return {token: session.token, sessionId: session.sessionId, user: publicUser(row)};
 }

@@ -57,3 +57,13 @@ assert.doesNotMatch(prodWorkflow,/run: node tests\/production-e2e-v44\.mjs/,'pro
 for(const forbidden of ['/api/order-batches','/api/invoices','/api/finance/payment-documents','/api/autosave','/receptions'])assert.ok(!readonlyProd.includes(forbidden),`production read-only smoke must not mutate via ${forbidden}`);
 
 console.log('environment isolation: OK · develop current E2E is destructive-safe, QA provisioning is DEV-only and production smoke is read-only');
+
+const {requiredQaSlug}=await import('../worker/src/auth.js');
+assert.equal(requiredQaSlug({ENVIRONMENT:'development'},'e2e@nuvasto.dev'),'nuvasto-qa');
+assert.equal(requiredQaSlug({ENVIRONMENT:'production'},'e2e@nuvasto.dev'),null);
+assert.equal(requiredQaSlug({ENVIRONMENT:'development'},'regular@example.invalid'),null);
+const authSource=fs.readFileSync('worker/src/auth.js','utf8');
+assert.match(authSource,/AND \(\? IS NULL OR o\.slug=\?\) ORDER BY/);
+assert.match(authSource,/\.bind\(email,qaSlug,qaSlug\)/);
+assert.match(authSource,/qaSlug&&row\.org_slug!==qaSlug/);
+assert.match(devSeed,/organization\?\.slug,'nuvasto-qa'/);
