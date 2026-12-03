@@ -115,14 +115,9 @@ jobs:
           bootstrap_token=$(openssl rand -hex 32)
           echo "::add-mask::$bootstrap_token"
           printf '%s' "$bootstrap_token" | npx wrangler secret put BOOTSTRAP_ADMIN_TOKEN --config wrangler.develop.toml
-          for attempt in $(seq 1 12); do
-            if NUVASTO_BOOTSTRAP_TOKEN="$bootstrap_token" node tests/development-seed.mjs; then
-              echo 'configured=true' >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if [ "$attempt" = "12" ]; then echo '::error::BOOTSTRAP_ADMIN_TOKEN no se propagó a tiempo'; exit 1; fi
-            sleep 5
-          done
+          # The seed itself retries only bootstrap-token propagation (HTTP 403).
+          NUVASTO_BOOTSTRAP_TOKEN="$bootstrap_token" node tests/development-seed.mjs
+          echo 'configured=true' >> "$GITHUB_OUTPUT"
 
       - name: Full destructive E2E on isolated DEV only
         id: e2e
