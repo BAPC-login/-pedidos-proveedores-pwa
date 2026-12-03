@@ -52,10 +52,10 @@ async function call(path,{method='GET',json,headers={}}={}){
   return payload;
 }
 
-const me=await call('/api/me');assert.equal(me.organization?.name,'Nuvasto QA','seed must remain in QA organization');
+const me=await call('/api/me');assert.equal(me.organization?.name,'Nuvasto QA','seed must remain in QA organization');assert.equal(me.organization?.slug,'nuvasto-qa','seed must remain in QA slug');
 
 const locationsPayload=await call('/api/locations');
-let location=(locationsPayload.locations||[]).find(item=>item.name==='Laboratorio')||(locationsPayload.locations||[])[0];
+let location=(locationsPayload.locations||[]).find(item=>item.name==='Laboratorio');
 assert.ok(location?.id,'DEV seed needs a location');
 
 let centersPayload=await call('/api/cost-centers');
