@@ -1,0 +1,89 @@
+name: v113 production preflight (no deploy)
+on:
+  push:
+    branches: [release/preflight-v113-f9dba3c]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: '22'}
+      - name: Restore fresh backup on disposable runner and test candidate schema
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/15681418200/zip > "$dir/backup.zip"
+          echo "dccffddc383c677e2d9f849440646192d3d86ee75f7453a34f06988f7da9d126  $dir/backup.zip" | sha256sum -c --status
+          unzip -q "$dir/backup.zip" -d "$dir"
+          mapfile -t sql < <(find "$dir" -type f -name '*.sql')
+          test "${#sql[@]}" = 1
+          sqlite3 "$dir/restore.sqlite" < "${sql[0]}"
+          RESTORE_DB="$dir/restore.sqlite" node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {DatabaseSync} from 'node:sqlite';
+          import {ensureSchema} from './professional/worker/src/schema.js';
+          const db=new DatabaseSync(process.env.RESTORE_DB);
+          const names=()=>db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(r=>r.name);
+          const before=names();
+          assert.equal(before.length,102);
+          const count=n=>db.prepare('SELECT count(*) AS n FROM "'+n.replaceAll('"','""')+'"').get().n;
+          const counts=new Map(before.filter(n=>n!=='data_seed_state').map(n=>[n,count(n)]));
+          const adapter=(sql,args=[])=>({sql,args,bind(...p){return adapter(sql,p)},first:async()=>db.prepare(sql).get(...args),all:async()=>({results:db.prepare(sql).all(...args)}),run:async()=>({meta:db.prepare(sql).run(...args)})});
+          const env={ENVIRONMENT:'production',DB:{prepare:sql=>adapter(sql),batch:async items=>{db.exec('BEGIN');try{const out=items.map(x=>({meta:db.prepare(x.sql).run(...x.args)}));db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}}};
+          try{
+            const marker=db.prepare("SELECT item_count FROM data_seed_state WHERE seed_key='schema-core-v32-ready-v45'").get();
+            assert.ok(Number(marker?.item_count)>=32,'Legacy migration path requires separate review');
+            const result=await ensureSchema(env);
+            assert.equal(result.fastPath,true);
+            for(const [name,n] of counts)assert.equal(count(name),n,'Original table row count changed: '+name);
+            assert.ok(names().includes('procurement_context_notes'));
+            assert.ok(names().includes('reception_extra_items'));
+            assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+            const queue=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='invoice_analysis_jobs_v96'").get();
+            if(queue){const plan=db.prepare("EXPLAIN QUERY PLAN SELECT * FROM invoice_analysis_jobs_v96 WHERE status IN ('queued','retry') AND available_at<=? ORDER BY created_at LIMIT 2").all(new Date().toISOString());assert.ok(plan.some(p=>/SEARCH.*idx_invoice_analysis_jobs_status_v96/.test(p.detail)),'Invoice queue lacks indexed lookup');}
+            console.log(JSON.stringify({schemaCompatibility:'PASS',originalTables:before.length,existingBusinessRowCountsPreserved:true,integrity:'ok',invoiceQueueIndex:queue?'PASS':'created lazily by existing queue code'}));
+          }finally{db.close()}
+          JS
+      - name: Verify existing production binding, rollback version and account quota
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const account='f1adc1e73490ce30fe3c1588d2ca57fb';
+          assert.ok(process.env.CF_TOKEN);
+          const root='https://api.cloudflare.com/client/v4';
+          async function api(path,body){
+            const r=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(15000)});
+            const j=await r.json();assert.ok(r.ok&&j.success===true,'CF metadata/probe HTTP '+r.status+' codes '+(j.errors||[]).map(e=>e.code).join(','));return j.result;
+          }
+          const path='/accounts/'+account,worker=path+'/workers/scripts/pedidos-pro-ai';
+          const settings=await api(worker+'/settings');
+          const db=settings.bindings.find(b=>b.name==='DB'&&b.type==='d1');
+          assert.ok(db?.id||db?.database_id);
+          const dbid=db.database_id||db.id;
+          const metadata=await api(path+'/d1/database/'+dbid);
+          assert.equal(metadata.name,'pedidos-pro-ai-db');
+          const probe=(await api(path+'/d1/database/'+dbid+'/query',{sql:'SELECT 1 AS ok'}))[0];assert.equal(probe.results[0].ok,1);assert.equal(probe.meta.rows_written,0);
+          const releases=await api(worker+'/deployments');
+          const latest=(Array.isArray(releases)?releases:releases.deployments||[])[0];
+          assert.ok(latest?.versions?.length,'Production rollback version unavailable');
+          console.log(JSON.stringify({productionBinding:'PASS',rollbackDeploymentId:latest.id,versions:latest.versions.map(x=>({version_id:x.version_id,percentage:x.percentage}))}));
+          const today=new Date().toISOString().slice(0,10);
+          const query='query($accountTag: string!, $day: Date) { viewer { accounts(filter: {accountTag: $accountTag}) { d1AnalyticsAdaptiveGroups(limit: 1, filter: {date_geq: $day, date_leq: $day}) {sum {rowsRead rowsWritten}} } } }';
+          const response=await fetch(root+'/graphql',{method:'POST',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({query,variables:{accountTag:account,day:today}}),signal:AbortSignal.timeout(15000)});
+          const data=await response.json();const sum=data.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups?.[0]?.sum;
+          if(!response.ok||data.errors?.length||!sum||!Number.isFinite(sum.rowsRead)||!Number.isFinite(sum.rowsWritten)){console.log('Quota analytics unavailable with existing credential');process.exit(2)}
+          console.log(JSON.stringify({dateUTC:today,rowsRead:sum.rowsRead,rowsWritten:sum.rowsWritten,readBudget:5000000,writeBudget:100000}));
+          assert.ok(sum.rowsRead<4000000&&sum.rowsWritten<80000,'Insufficient safety margin for free-tier release');
+          JS
