@@ -71,13 +71,19 @@ test('separate train/holdout, evidence identity, ambiguity, drift and tenant sco
  const drift=clone(data[4]);drift.charges[0].explicitShares.a.netClp+=100;drift.charges[0].explicitShares.b.netClp-=100;assert.notEqual(learnCommercialModels([...data.slice(0,4),drift]).level,'validated');
 });
 test('rules fail closed for foreign scope, pending or overlapping and expired intervals',()=>{
- const general={id:'general',version:1,kind:'freight',scope:{...scope,locationId:null},state:'automated',approvedBy:'admin',validFrom:'2026-01-01',model:proportional,report:{synthetic:false,level:'validated',ambiguous:false,validationIds:['v1','v2']}};
+ const general={id:'general',version:1,kind:'freight',scope:{...scope,locationId:null},state:'automated',approvedBy:'admin',validFrom:'2026-01-01',model:proportional,report:{synthetic:false,level:'validated',ambiguous:false,trainingIds:['t1','t2','t3'],validationIds:['v1','v2'],selected:proportional}};
  const specific={...general,id:'specific',scope,state:'in_review'};
- const d=ccu(),rule={...general,model:fixedBox};
+ const d=ccu(),rule={...general,model:fixedBox,report:{...general.report,selected:fixedBox}};
  assert.equal(recommendWithCommercialSkills(d,[rule]).status,'reconciled');
  assert.equal(recommendWithCommercialSkills(d,[{...rule,report:{...rule.report,synthetic:true}}]).status,'needs_review');
  assert.equal(recommendWithCommercialSkills(doc('ccu4',d.lines,[freight(2300)]),[rule]).anomalies[0].reason,'tariff_mismatch');
  assert.equal(resolveCommercialSkill([general],scope,'2026-12-04','freight').state,'applicable');
+ assert.equal(resolveCommercialSkill([{...general,model:fixedBox}],scope,'2026-12-04','freight').state,'needs_review');
+ assert.equal(resolveCommercialSkill([{...general,report:{...general.report,validationIds:['v1','v1']}}],scope,'2026-12-04','freight').state,'needs_review');
+ assert.equal(resolveCommercialSkill([{...general,report:{...general.report,validationIds:['t1','v2']}}],scope,'2026-12-04','freight').state,'needs_review');
+ assert.equal(resolveCommercialSkill([{...general,report:{...general.report,trainingIds:['t1','t2','t2']}}],scope,'2026-12-04','freight').state,'needs_review');
+ assert.equal(resolveCommercialSkill([{...general,report:{...general.report,selected:null}}],scope,'2026-12-04','freight').state,'needs_review');
+ assert.equal(resolveCommercialSkill([{...general,model:{basis:'net',type:'proportional',version:1}}],scope,'2026-12-04','freight').state,'applicable');
  assert.equal(resolveCommercialSkill([general,specific],scope,'2026-12-04','freight').state,'needs_review');
  assert.equal(resolveCommercialSkill([general,{...general,id:'duplicate'}],scope,'2026-12-04','freight').reason,'overlapping_rules');
  assert.equal(resolveCommercialSkill([general],{...scope,tenantId:'tenant-b'},'2026-12-04','freight').state,'unknown');
