@@ -33,7 +33,7 @@ export function validateCommercialDocument(d){
   if(!label(c.id)||!kinds.has(c.kind)||!amount(c.netClp)||!taxes(c.taxes))throw Error('INVALID_CHARGE');
   if(c.explicitShares!=null){
    const entries=Object.entries(c.explicitShares);
-   if(entries.some(([id,x])=>!d.lines.some(l=>l.id===id&&l.kind==='merchandise'&&!l.bonus)||!amount(x.netClp)||!taxes(x.taxes)))throw Error('INVALID_EXPLICIT_SHARES');
+   if(entries.some(([id,x])=>!d.lines.some(l=>l.id===id&&l.kind==='merchandise'&&(!l.bonus||((c.kind==='freight'||c.kind==='surcharge')&&c.bonusAllocationVerified===true)))||!amount(x.netClp)||!taxes(x.taxes)))throw Error('INVALID_EXPLICIT_SHARES');
    if(sum(entries.map(([,x])=>x.netClp))!==c.netClp||!sameTaxes(aggregateTaxes(entries.map(([,x])=>x.taxes)),c.taxes))throw Error('EXPLICIT_SHARES_MISMATCH');
   }
  }
@@ -49,7 +49,8 @@ export function checkDocument(d){
  const gross=net+taxSum(tax),delta=d.declared.totalClp-gross;
  return {balanced:net===d.declared.netClp&&sameTaxes(tax,d.declared.taxes)&&delta===0&&Number.isSafeInteger(gross),netClp:net,taxes:tax,grossClp:gross,deltaClp:delta};
 }
-const eligible=d=>d.lines.filter(l=>l.kind==='merchandise'&&!l.bonus);
+const eligible=(d,c)=>d.lines.filter(l=>l.kind==='merchandise'&&(!l.bonus||((c?.kind==='freight'||c?.kind==='surcharge')&&c.bonusAllocationVerified===true)));
+const singleOrder=d=>d.orderCountVerified===true&&d.purchaseOrderCount===1;
 const getCharge=(d,id)=>d.charges.find(c=>c.id===id);
 function basis(l,key){
  if(key==='equal')return 1;
@@ -66,13 +67,13 @@ const weightKeys=['equal','quantity','boxes','units','net','weight','volume'];
 const groupKeys=['format','sku','category','logistics'];
 const rate=x=>finite(x)&&x>=0&&x<=1e12;
 export function predictNet(d,c,model){
- const lines=eligible(d);if(!lines.length)return null;
+ const lines=eligible(d,c);if(!lines.length)return null;
  if(c.explicitShares)return {values:lines.map(l=>c.explicitShares[l.id]?.netClp||0),predictedTotal:c.netClp,source:'explicit'};
  if(!c.netClp&&!taxSum(c.taxes))return {values:lines.map(()=>0),predictedTotal:0,source:'zero'};
  if(!model||model.version!==1)return null;
  let raw;
  if(model.type==='proportional'||model.type==='fixed_order'){
-  if(!weightKeys.includes(model.basis))return null;
+  if(!weightKeys.includes(model.basis)||(model.type==='fixed_order'&&!singleOrder(d)))return null;
   const weights=lines.map(l=>basis(l,model.basis)),total=model.type==='fixed_order'?model.rate:c.netClp;
   if(!rate(total)||weights.some(x=>!finite(x)||x<0)||!sum(weights))return null;
   raw=weights.map(x=>total*x/sum(weights));
@@ -83,7 +84,7 @@ export function predictNet(d,c,model){
   if(!groupKeys.includes(model.group)||!['quantity','boxes','units'].includes(model.basis)||!model.rates)return null;
   raw=lines.map(l=>{const k=group(l,model.group);const w=basis(l,model.basis);return k&&positive(w)&&Object.hasOwn(model.rates,k)&&rate(model.rates[k])?w*model.rates[k]:NaN});
  }else if(model.type==='order_plus_unit'){
-  if(!rate(model.base)||!rate(model.rate))return null;
+  if(!singleOrder(d)||!rate(model.base)||!rate(model.rate))return null;
   raw=lines.map(l=>model.base/lines.length+model.rate*units(l));
  }else return null;
  if(raw.some(x=>!rate(x)))return null;
@@ -97,7 +98,7 @@ export function predictNet(d,c,model){
 }
 function fullCharge(d,c,model){
  const p=predictNet(d,c,model);if(!p?.values)return null;
- const lines=eligible(d);
+ const lines=eligible(d,c);
  // Proportional tax split is permitted only when the owner explicitly verified uniform tax treatment.
  if(taxSum(c.taxes)>0&&!c.explicitShares&&(c.uniformTaxVerified!==true||!c.netClp))return null;
  const splits=c.explicitShares?[]:Object.entries(c.taxes).map(([code,total])=>[code,integerCostShares(total,p.values)]);
@@ -132,14 +133,14 @@ export function inverseCharge(d,c,l){
   const a=other.explicitShares?.[l.id];if(a)base+=sign(other)*(a.netClp+taxSum(a.taxes));
  }
  const multiplier=1+taxSum(c.taxes)/c.netClp,estimated=sign(c)*(o.value*units(l)-base)/multiplier;
- const tolerance=(units(l)*0.5*10**(-o.decimals)+0.5+Object.keys(c.taxes).length)/multiplier;
+ const tolerance=(units(l)*0.5*10**(-o.decimals)+0.5*(1+Object.keys(l.taxes).length)+Object.keys(c.taxes).length+d.charges.filter(x=>x.id!==c.id).reduce((n,x)=>n+0.5*(1+Object.keys(x.taxes).length),0))/multiplier;
  return estimated>=-tolerance?{value:Math.max(0,estimated),tolerance,origin:'inverse_printed'}:null;
 }
 function evidence(d,kind){
  if(!checkDocument(d).balanced||!['33','34'].includes(d.documentType))return null;
  const charges=d.charges.filter(c=>c.kind===kind);
  if(charges.length!==1)return null;
- const c=charges[0],lines=eligible(d);
+ const c=charges[0],lines=eligible(d,c);
  if(!lines.length||!c.netClp)return null;
  const obs=lines.map(l=>inverseCharge(d,c,l));
  if(obs.some(o=>!o)||Math.abs(sum(obs.map(o=>o.value))-c.netClp)>sum(obs.map(o=>o.tolerance))+1e-6)return null;
@@ -169,7 +170,7 @@ export function learnCommercialModels(input,kind='freight'){
  for(const key of weightKeys){
   if(train.every(e=>e.lines.every(l=>finite(basis(l,key))&&basis(l,key)>=0)&&sum(e.lines.map(l=>basis(l,key)))>0)){
    models.push({version:1,type:'proportional',basis:key,complexity:1});
-   models.push({version:1,type:'fixed_order',basis:key,rate:median(train.map(e=>e.c.netClp)),complexity:2});
+   if(train.every(e=>singleOrder(e.d)))models.push({version:1,type:'fixed_order',basis:key,rate:median(train.map(e=>e.c.netClp)),complexity:2});
   }
  }
  for(const key of ['quantity','boxes','units']){
@@ -183,7 +184,7 @@ export function learnCommercialModels(input,kind='freight'){
    }
   }
  }
- if(train.length>=3){const x=train.map(e=>sum(e.lines.map(units))),y=train.map(e=>e.c.netClp),xm=sum(x)/x.length,ym=sum(y)/y.length,den=sum(x.map(v=>(v-xm)**2));if(den>0){const slope=sum(x.map((v,i)=>(v-xm)*(y[i]-ym)))/den,base=ym-slope*xm;if(rate(slope)&&rate(base))models.push({version:1,type:'order_plus_unit',base,rate:slope,complexity:2})}}
+ if(train.length>=3&&train.every(e=>singleOrder(e.d))){const x=train.map(e=>sum(e.lines.map(units))),y=train.map(e=>e.c.netClp),xm=sum(x)/x.length,ym=sum(y)/y.length,den=sum(x.map(v=>(v-xm)**2));if(den>0){const slope=sum(x.map((v,i)=>(v-xm)*(y[i]-ym)))/den,base=ym-slope*xm;if(rate(slope)&&rate(base))models.push({version:1,type:'order_plus_unit',base,rate:slope,complexity:2})}}
  const candidates=models.map(model=>({model,training:score(model,train),validation:score(model,holdout)})).filter(x=>x.training.passed).sort((a,b)=>Number(b.validation.passed)-Number(a.validation.passed)||a.model.complexity-b.model.complexity||(a.training.maeClp??Infinity)-(b.training.maeClp??Infinity));
  const validated=candidates.filter(x=>x.validation.passed);
  const varied=new Set(docs.map(e=>JSON.stringify(e.lines.map(l=>[l.sku??'',l.format??'',l.packages,l.unitsPerPackage,l.netClp])))).size>=3;
@@ -210,6 +211,7 @@ export function recommendWithCommercialSkills(d,skills){
  const models=Object.create(null),ruleRefs=Object.create(null),anomalies=[];
  for(const c of d.charges){
   if(c.explicitShares||(!c.netClp&&!taxSum(c.taxes)))continue;
+  if(d.charges.filter(x=>x.kind===c.kind&&!x.explicitShares&&(x.netClp||taxSum(x.taxes))).length>1){anomalies.push({chargeId:c.id,reason:'multiple_unresolved_charges_same_kind'});continue}
   const resolved=resolveCommercialSkill(skills,d.scope,d.issueDate,c.kind);
   if(resolved.state!=='applicable'){anomalies.push({chargeId:c.id,reason:resolved.reason||'unknown_rule'});continue}
   const rule=resolved.skill,computed=predictNet(d,c,rule.model);
