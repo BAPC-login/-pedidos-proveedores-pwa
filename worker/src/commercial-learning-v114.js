@@ -192,6 +192,22 @@ export function learnCommercialModels(input,kind='freight'){
  const level=holdout.length>=2&&train.length>=3&&varied&&validated.length===1?'validated':candidates.length?'inferred':'unknown';
  return {engineVersion:ENGINE_VERSION,level,ambiguous:validated.length>1||(!holdout.length&&candidates.length>1),usableDocuments:docs.length,excludedDocuments:input.length-docs.length,trainingIds:train.map(e=>e.d.documentId),validationIds:holdout.map(e=>e.d.documentId),candidates,selected:level==='validated'?validated[0].model:null};
 }
+// A persisted decision is applicable only when its selected declarative model and
+// distinct training/holdout identities still match the approved report.
+// This is a consistency guard, not an authentication or evidence-verification boundary.
+function canonicalModel(value){
+ if(Array.isArray(value))return '['+value.map(canonicalModel).join(',')+']';
+ if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonicalModel(value[k])).join(',')+'}';
+ return JSON.stringify(value);
+}
+function hasIndependentModelEvidence(skill){
+ const report=skill.report;
+ if(!report||report.synthetic!==false||report.level!=='validated'||report.ambiguous!==false||!report.selected||!skill.model)return false;
+ const training=report.trainingIds,validation=report.validationIds;
+ if(!Array.isArray(training)||!Array.isArray(validation)||training.length<3||validation.length<2||training.length+validation.length>60||![...training,...validation].every(label))return false;
+ if(new Set([...training,...validation]).size!==training.length+validation.length)return false;
+ return canonicalModel(report.selected)===canonicalModel(skill.model);
+}
 export function resolveCommercialSkill(skills,scope,day,kind){
  if(!scopeValid(scope)||!date(day)||!kinds.has(kind))throw Error('INVALID_RESOLUTION_SCOPE');
  const matches=skills.filter(s=>scopeValid(s.scope)&&scopeKey(s.scope)===scopeKey(scope)&&s.kind===kind&&s.validFrom<=day&&(!s.validTo||day<s.validTo)&&s.state!=='obsolete'&&dimensions.every(k=>s.scope[k]==null||s.scope[k]===scope[k]));
@@ -201,7 +217,7 @@ export function resolveCommercialSkill(skills,scope,day,kind){
  const best=matches.filter(s=>specificity(s)===specificity(matches[0]));
  if(best.length!==1)return{state:'needs_review',reason:'overlapping_rules'};
  const s=best[0];
- if(s.state!=='automated'||!s.approvedBy||s.report?.synthetic!==false||s.report?.level!=='validated'||s.report?.ambiguous!==false||s.report?.validationIds?.length<2||!Array.isArray(s.report?.validationIds))return{state:'needs_review',reason:'rule_not_approved',skillId:s.id,version:s.version};
+ if(s.state!=='automated'||!label(s.approvedBy)||!hasIndependentModelEvidence(s))return{state:'needs_review',reason:'rule_not_approved',skillId:s.id,version:s.version};
  return {state:'applicable',skill:s};
 }
 
