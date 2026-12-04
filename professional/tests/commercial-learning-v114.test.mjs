@@ -1,0 +1,130 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {performance} from 'node:perf_hooks';
+import {checkDocument,reconstructCosts,inverseCharge,learnCommercialModels,resolveCommercialSkill,predictNet} from '../../worker/src/commercial-learning-v114.js';
+import {projectSupplierTaxDocumentV1,buildReceiptCostObservation} from '../../worker/src/commercial-sii-adapter-v114.js';
+import {makeCommercialLearningRepository} from '../worker/src/api/commercial-learning-repository-v114.js';
+const scope={tenantId:'tenant-a',buyerRut:'11111111-1',supplierRut:'76000000-K',brandId:'brand-a',locationId:'loc-a'};
+const clone=structuredClone;
+function line(id,net,packages=1,pack=1,extra={}){return{id,kind:'merchandise',netClp:net,taxes:{IVA:Math.round(net*.19)},packages,unitsPerPackage:pack,...extra}}
+function doc(id,lines,charges=[],extra={}){
+ const netClp=lines.reduce((n,l)=>n+l.netClp,0)+charges.reduce((n,c)=>n+(c.kind==='discount'?-1:1)*c.netClp,0);
+ const taxes={};
+ for(const [t,s] of [...lines.map(l=>[l.taxes,1]),...charges.map(c=>[c.taxes,c.kind==='discount'?-1:1])])for(const [k,v] of Object.entries(t))taxes[k]=(taxes[k]||0)+s*v;
+ return{version:1,currency:'CLP',documentId:id,sourceDocumentRef:'ref-'+id,sourceHash:'hash-'+id,source:'synthetic',documentType:'33',issueDate:'2026-11-'+String(Number(id.replace(/\D/g,''))%28+1).padStart(2,'0'),scope:clone(scope),lines,charges,declared:{netClp,taxes,totalClp:netClp+Object.values(taxes).reduce((s,x)=>s+x,0)},...extra};
+}
+const proportional={version:1,type:'proportional',basis:'net'};
+const fixedBox={version:1,type:'fixed_rate',basis:'boxes',rate:2000};
+const freight=(net,extra={})=>({id:'f',kind:'freight',netClp:net,taxes:{IVA:Math.round(net*.19)},uniformTaxVerified:true,...extra});
+const ccu=()=>doc('ccu1',[line('445433',67346,1,4,{sku:'445433',format:'4',boxCount:1,boxCountVerified:true,taxes:{IVA:12796,ILA:21214},observedGross:{value:25933.80,decimals:2,origin:'printed_document',basis:'physical_unit'}})],[freight(2000)]);
+function netExamples(source='synthetic'){
+ const pairs=[[1000,3000],[5000,2000],[3000,8000],[2000,7000],[9000,4000]];
+ return pairs.map(([a,b],i)=>{
+  const l=[line('a',a,i+1,2,{sku:'a'+i}),line('b',b,2,3,{sku:'b'+i})];
+  const x=a/10,y=b/10;
+  return doc('p'+(i+1),l,[freight(x+y,{explicitShares:{a:{netClp:x,taxes:{IVA:Math.round(x*.19)}},b:{netClp:y,taxes:{IVA:Math.round(y*.19)}}}})],{source});
+ });
+}
+test('CCU supplied numerical example: hypothesis, separate integer fiscal rounding, inverse and no forced tariff',()=>{
+ const d=ccu(),c=d.charges[0],math=(67346*1.505+2000*1.19)/4;
+ assert.ok(Math.abs(math-25933.9325)<1e-7);
+ assert.equal(checkDocument(d).balanced,true);
+ const r=reconstructCosts(d,{f:fixedBox});assert.equal(r.status,'reconciled');assert.equal(r.lines[0].grossClp,103736);assert.equal(r.lines[0].grossUnitClp,25934);assert.equal(r.lines[0].accountingCostClp,null);
+ const estimate=inverseCharge(d,c,d.lines[0]);assert.ok(Math.abs(estimate.value-2000)<1);
+ const drift=doc('ccu2',d.lines,[freight(2300)]);assert.equal(reconstructCosts(drift,{f:fixedBox}).status,'needs_review');
+ assert.equal(learnCommercialModels([d]).level,'inferred');
+});
+test('zero freight, exempt services, bonuses, mixed tax, discount and surcharge retain component totals',()=>{
+ const free=line('bonus',0,1,6,{bonus:true});
+ const service=line('service',500,1,1,{kind:'service',taxes:{IVA:0}});
+ const a=line('a',1000,1,2),b=line('b',2000,1,4,{taxes:{IVA:380,ILA:630}});
+ const discount={id:'d',kind:'discount',netClp:300,taxes:{IVA:57},explicitShares:{a:{netClp:100,taxes:{IVA:19}},b:{netClp:200,taxes:{IVA:38}}}};
+ const surcharge={id:'s',kind:'surcharge',netClp:100,taxes:{IVA:19},uniformTaxVerified:true};
+ const d=doc('m1',[a,b,free,service],[discount,surcharge]);
+ const r=reconstructCosts(d,{s:proportional});assert.equal(r.status,'reconciled');assert.equal(r.lines.find(x=>x.lineId==='bonus').grossClp,0);assert.equal(r.lines.find(x=>x.lineId==='service').grossClp,500);assert.equal(r.unexplainedClp,0);
+ assert.equal(reconstructCosts(doc('no1',[a])).status,'reconciled');
+ assert.equal(reconstructCosts({...d,declared:{...d.declared,totalClp:d.declared.totalClp+1}},{s:proportional}).reason,'document_components_do_not_reconcile');
+ assert.equal(reconstructCosts({...d,documentType:'61'},{s:proportional}).reason,'credit_debit_requires_original_document');
+ assert.equal(reconstructCosts({...d,documentType:'56'},{s:proportional}).reason,'credit_debit_requires_original_document');
+});
+test('no unverifiable weight/volume/box assumptions; conflicting printed and human evidence cannot force reconciliation',()=>{
+ const d=ccu();assert.equal(predictNet(d,d.charges[0],{version:1,type:'proportional',basis:'weight'}),null);
+ const unknown=clone(d);unknown.lines[0].boxCountVerified=false;assert.equal(predictNet(unknown,unknown.charges[0],fixedBox),null);
+ const changed=clone(d);changed.lines[0].observedGross.value=100;assert.equal(reconstructCosts(changed,{f:fixedBox}).status,'needs_review');
+ const correction=clone(d);correction.lines[0].observedGross={...correction.lines[0].observedGross,origin:'reviewed_correction',reason:'typo',reviewApproved:true,independentEvidenceId:'test'};
+ assert.equal(inverseCharge(correction,correction.charges[0],correction.lines[0]),null);
+ const unknownTax=clone(d);unknownTax.charges[0].uniformTaxVerified=false;assert.equal(reconstructCosts(unknownTax,{f:fixedBox}).status,'needs_review');
+ const unknownOther=doc('ccu3',d.lines,[freight(2000),{id:'s',kind:'surcharge',netClp:20,taxes:{IVA:4},uniformTaxVerified:true}]);assert.equal(inverseCharge(unknownOther,unknownOther.charges[0],unknownOther.lines[0]),null);
+});
+test('separate train/holdout, evidence identity, ambiguity, drift and tenant scope',()=>{
+ const data=netExamples(),r=learnCommercialModels(data);
+ assert.equal(r.level,'validated');assert.equal(r.selected.type,'proportional');assert.equal(r.selected.basis,'net');assert.equal(r.trainingIds.length,3);assert.equal(r.validationIds.length,2);
+ assert.equal(learnCommercialModels(data.slice(0,3)).level,'inferred');
+ assert.throws(()=>learnCommercialModels([data[0],data[0]]),/DUPLICATE/);
+ const foreign=clone(data[1]);foreign.scope.tenantId='tenant-b';assert.throws(()=>learnCommercialModels([data[0],foreign]),/MIXED/);
+ const similar=[1,2,3,4,5].map(i=>doc('a'+i,[line('a',1000,1,4,{sku:'s',format:'4',boxCount:1,boxCountVerified:true})],[freight(2000,{explicitShares:{a:{netClp:2000,taxes:{IVA:380}}}})]));
+ const ambiguous=learnCommercialModels(similar);assert.equal(ambiguous.level,'inferred');assert.equal(ambiguous.ambiguous,true);
+ const drift=clone(data[4]);drift.charges[0].explicitShares.a.netClp+=100;drift.charges[0].explicitShares.b.netClp-=100;assert.notEqual(learnCommercialModels([...data.slice(0,4),drift]).level,'validated');
+});
+test('rules fail closed for foreign scope, pending or overlapping and expired intervals',()=>{
+ const general={id:'general',version:1,kind:'freight',scope:{...scope,locationId:null},state:'automated',approvedBy:'admin',validFrom:'2026-01-01',model:proportional};
+ const specific={...general,id:'specific',scope,state:'in_review'};
+ assert.equal(resolveCommercialSkill([general],scope,'2026-12-04','freight').state,'applicable');
+ assert.equal(resolveCommercialSkill([general,specific],scope,'2026-12-04','freight').state,'needs_review');
+ assert.equal(resolveCommercialSkill([general,{...general,id:'duplicate'}],scope,'2026-12-04','freight').reason,'overlapping_rules');
+ assert.equal(resolveCommercialSkill([general],{...scope,tenantId:'tenant-b'},'2026-12-04','freight').state,'unknown');
+ assert.equal(resolveCommercialSkill([{...general,validTo:'2026-12-04'}],scope,'2026-12-04','freight').state,'unknown');
+});
+test('SII projection reclassifies freight once, checks identity, mapping and document total',()=>{
+ const d={version:1,invoice_source:'SII',invoice_ai_ingestion:false,issuer_rut:scope.supplierRut,receiver_rut:scope.buyerRut,document_type:'33',folio:'42',issue_date:'2026-12-01',net_amount:69346,exempt_amount:0,iva_amount:13176,specific_taxes:[{code:'ILA',amount:21214}],total_amount:103736,lines:[{id:'a',description:'Example merchandise',quantity:1,net_amount:67346,exempt_amount:0,iva_amount:12796,specific_taxes:[{code:'ILA',amount:21214}]},{id:'f',description:'Flete 9999',quantity:1,net_amount:2000,exempt_amount:0,iva_amount:380,specific_taxes:[]}],sii_identity:{issuer_rut:scope.supplierRut,receiver_rut:scope.buyerRut,document_type:'33',folio:'42'},sync_metadata:{source_event_id:'synthetic-event',source_revision:'1',synchronized_at:'2026-12-01T00:00:00Z'}};
+ const options={document:d,scope,sourceHash:'synthetic-hash',sourceDocumentRef:'synthetic-ref',authority:'trusted_sii_owner',classifications:[{lineId:'a',kind:'merchandise',unitsPerPackage:4,conversionVerified:true,boxCount:1,boxCountVerified:true},{lineId:'f',kind:'freight',uniformTaxVerified:true}]};
+ const p=projectSupplierTaxDocumentV1(options);assert.equal(p.integrity.balanced,true);assert.equal(p.document.lines.length,1);assert.equal(p.document.charges.length,1);assert.equal(reconstructCosts(p.document,{f:fixedBox}).lines[0].grossClp,103736);
+ assert.throws(()=>projectSupplierTaxDocumentV1({...options,authority:'client'}),/OWNER_REQUIRED/);
+ assert.throws(()=>projectSupplierTaxDocumentV1({...options,scope:{...scope,buyerRut:'99999999-9'}}),/SCOPE_MISMATCH/);
+ assert.throws(()=>projectSupplierTaxDocumentV1({...options,classifications:options.classifications.map(x=>({...x,conversionVerified:false}))}),/UNVERIFIED/);
+});
+function dbAdapter(db){
+ const prepare=(sql,params=[])=>({sql,params,bind(...args){return prepare(sql,args)},first:async()=>db.prepare(sql).get(...params),all:async()=>({results:db.prepare(sql).all(...params)})});
+ return{prepare:sql=>prepare(sql),batch:async statements=>{db.exec('BEGIN');try{const result=statements.map(s=>({meta:db.prepare(s.sql).run(...s.params)}));db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}};
+}
+test('candidate repository: durable evidence refs, RBAC, idempotency, OCC, history, no synthetic approval',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');db.exec(readFileSync(new URL('../candidate-migrations/0016_commercial_learning.sql',import.meta.url),'utf8'));
+ const synthetic=netExamples(),reviewed=netExamples('reviewed_original').map(d=>({...d,sourceDocumentRef:'reviewed-'+d.documentId,sourceHash:'reviewed-hash-'+d.documentId}));
+ // All datasets in this test are fixtures. reviewed_original exercises the transition branch only.
+ const docs=[...synthetic,...reviewed];const d=ccu(),reconstruction=reconstructCosts(d,{f:fixedBox});
+ const actor={orgId:'tenant-a',userId:'author',role:'admin',commercialScopes:[scope]},approver={...actor,userId:'approver'};
+ const repo=makeCommercialLearningRepository({db:dbAdapter(db),sourceResolver:async({ref})=>docs.find(x=>x.sourceDocumentRef===ref),receiptResolver:async()=>({id:'r1',revision:1,status:'completed',projection:d,reconstruction,receivedPhysicalUnits:2,ruleRef:null})});
+ const request={scope,kind:'freight',documentRefs:synthetic.map(d=>d.sourceDocumentRef),validFrom:'2026-12-04',commandKey:'proposal-1'};
+ try{
+  const a=await repo.propose(actor,request);assert.equal(a.state,'validated');assert.equal(a.report.synthetic,true);
+  assert.equal((await repo.propose(actor,request)).id,a.id);
+  await assert.rejects(repo.propose(actor,{...request,kind:'discount'}),/IDEMPOTENCY/);
+  await assert.rejects(repo.propose({...actor,orgId:'tenant-b'},request),/SCOPE_DENIED/);
+  await assert.rejects(repo.propose({...actor,role:'receiver'},request),/SCOPE_DENIED/);
+  await assert.rejects(repo.transition(approver,{skillId:a.id,expectedRevision:1,action:'approve',reason:'test',commandKey:'approve-1'}),/APPROVAL_EVIDENCE/);
+  const s=await repo.propose(actor,{...request,documentRefs:reviewed.map(d=>d.sourceDocumentRef),commandKey:'proposal-2'});assert.equal(s.report.synthetic,false);
+  await assert.rejects(repo.transition(actor,{skillId:s.id,expectedRevision:1,action:'approve',reason:'self',commandKey:'self'}),/APPROVAL_EVIDENCE/);
+  const transition={skillId:s.id,expectedRevision:1,action:'approve',reason:'fixture reviewed',commandKey:'approve-2'};
+  const approved=await repo.transition(approver,transition);assert.equal(approved.state,'automated');assert.equal(approved.version,2);
+  assert.equal((await repo.transition(approver,transition)).version,2);
+  await assert.rejects(repo.transition(approver,{...transition,commandKey:'stale'}),/REVISION_CONFLICT/);
+  const review=await repo.transition(approver,{skillId:s.id,expectedRevision:2,action:'review',reason:'tariff drift',commandKey:'review-1'});assert.equal(review.state,'in_review');
+  assert.equal(db.prepare('SELECT count(*) n FROM commercial_skill_versions_v114 WHERE skill_id=?').get(s.id).n,3);
+  const obsRequest={receiptId:'r1',expectedReceiptRevision:1,lineId:'445433',confirmedGrossUnitClp:25930,reason:'typo',commandKey:'obs-1'};
+  const o=await repo.recordObservation(actor,obsRequest);assert.equal(o.physicalUnits,2);assert.equal(o.learningEffect,'none_until_review');assert.equal((await repo.recordObservation(actor,obsRequest)).id,o.id);
+  await assert.rejects(repo.recordObservation(actor,{...obsRequest,confirmedGrossUnitClp:25000}),/IDEMPOTENCY/);
+  await assert.rejects(repo.recordObservation(actor,{...obsRequest,expectedReceiptRevision:2,commandKey:'obs-2'}),/REVISION/);
+  assert.equal((await repo.list(actor,scope,{limit:1})).skills.length,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM commercial_receipt_observations_v114').get().n,1);
+ }finally{db.close()}
+});
+test('synthetic CPU benchmark, bounded datasets; no remote requests',()=>{
+ const d=ccu(),times=[];
+ for(let i=0;i<1000;i++){const t=performance.now();assert.equal(reconstructCosts(d,{f:fixedBox}).status,'reconciled');times.push(performance.now()-t)}
+ times.sort((a,b)=>a-b);const pct=p=>Number(times[Math.ceil(times.length*p)-1].toFixed(4));
+ console.log(JSON.stringify({benchmark:'synthetic one-line reconstruction',samples:times.length,p50Ms:pct(.5),p95Ms:pct(.95),p99Ms:pct(.99),externalModelCalls:0,remoteSqlCalls:0}));
+ const batch=netExamples(),t=performance.now();const result=learnCommercialModels(batch);assert.equal(result.level,'validated');
+ console.log(JSON.stringify({benchmark:'synthetic 5-document model fitting',elapsedMs:Number((performance.now()-t).toFixed(3)),documents:batch.length}));
+});
