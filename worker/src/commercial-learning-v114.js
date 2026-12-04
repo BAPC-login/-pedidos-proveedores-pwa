@@ -78,10 +78,10 @@ export function predictNet(d,c,model){
   raw=weights.map(x=>total*x/sum(weights));
  }else if(model.type==='fixed_rate'){
   if(!['quantity','boxes','units'].includes(model.basis)||!rate(model.rate))return null;
-  raw=lines.map(l=>basis(l,model.basis)*model.rate);
+  const weights=lines.map(l=>basis(l,model.basis));if(weights.some(x=>!positive(x)))return null;raw=weights.map(x=>x*model.rate);
  }else if(model.type==='group_rate'){
   if(!groupKeys.includes(model.group)||!['quantity','boxes','units'].includes(model.basis)||!model.rates)return null;
-  raw=lines.map(l=>{const k=group(l,model.group);return k&&Object.hasOwn(model.rates,k)&&rate(model.rates[k])?basis(l,model.basis)*model.rates[k]:NaN});
+  raw=lines.map(l=>{const k=group(l,model.group);const w=basis(l,model.basis);return k&&positive(w)&&Object.hasOwn(model.rates,k)&&rate(model.rates[k])?w*model.rates[k]:NaN});
  }else if(model.type==='order_plus_unit'){
   if(!rate(model.base)||!rate(model.rate))return null;
   raw=lines.map(l=>model.base/lines.length+model.rate*units(l));
@@ -119,7 +119,7 @@ export function reconstructCosts(d,models={}){
  });
  const unexplainedClp=d.declared.totalClp-sum(lines.map(l=>l.grossClp));
  const invalid=lines.some(l=>l.netClp<0||l.grossClp<0||Object.values(l.taxes).some(v=>v<0)||!l.observationCompatible);
- return {status:!invalid&&unexplainedClp===0?'reconciled':'needs_review',reason:invalid?'line_evidence_conflict':unexplainedClp?'unexplained_total':null,document,lines,unexplainedClp};
+ return {documentId:d.documentId,sourceHash:d.sourceHash,status:!invalid&&unexplainedClp===0?'reconciled':'needs_review',reason:invalid?'line_evidence_conflict':unexplainedClp?'unexplained_total':null,document,lines,unexplainedClp};
 }
 // Inverse only when other components are independently known. No correction is presumed to be freight.
 export function inverseCharge(d,c,l){
@@ -200,6 +200,24 @@ export function resolveCommercialSkill(skills,scope,day,kind){
  const best=matches.filter(s=>specificity(s)===specificity(matches[0]));
  if(best.length!==1)return{state:'needs_review',reason:'overlapping_rules'};
  const s=best[0];
- if(s.state!=='automated'||!s.approvedBy)return{state:'needs_review',reason:'rule_not_approved',skillId:s.id,version:s.version};
+ if(s.state!=='automated'||!s.approvedBy||s.report?.synthetic!==false||s.report?.level!=='validated'||s.report?.ambiguous!==false||s.report?.validationIds?.length<2||!Array.isArray(s.report?.validationIds))return{state:'needs_review',reason:'rule_not_approved',skillId:s.id,version:s.version};
  return {state:'applicable',skill:s};
+}
+
+// Application is pure and fail-closed. Explicit document evidence outranks every skill.
+export function recommendWithCommercialSkills(d,skills){
+ validateCommercialDocument(d);
+ const models=Object.create(null),ruleRefs=Object.create(null),anomalies=[];
+ for(const c of d.charges){
+  if(c.explicitShares||(!c.netClp&&!taxSum(c.taxes)))continue;
+  const resolved=resolveCommercialSkill(skills,d.scope,d.issueDate,c.kind);
+  if(resolved.state!=='applicable'){anomalies.push({chargeId:c.id,reason:resolved.reason||'unknown_rule'});continue}
+  const rule=resolved.skill,computed=predictNet(d,c,rule.model);
+  if(!computed?.values){anomalies.push({chargeId:c.id,reason:computed?.source||'unsupported_features',skillId:rule.id,version:rule.version,predictedNetClp:computed?.predictedTotal??null,declaredNetClp:c.netClp});continue}
+  models[c.id]=rule.model;ruleRefs[c.id]={id:rule.id,version:rule.version};
+ }
+ if(anomalies.length)return{status:'needs_review',documentId:d.documentId,sourceHash:d.sourceHash,anomalies,ruleRefs,lines:[]};
+ const result=reconstructCosts(d,models);
+ if(result.status!=='reconciled')anomalies.push({reason:result.reason});
+ return {...result,ruleRefs,anomalies};
 }
