@@ -25,21 +25,29 @@ export function makeCommercialLearningRepository({db,sourceResolver,receiptResol
   const row=await get('SELECT v.* FROM commercial_skill_heads_v114 h JOIN commercial_skill_versions_v114 v ON v.tenant_id=h.tenant_id AND v.skill_id=h.skill_id AND v.revision=h.current_revision WHERE h.tenant_id=? AND h.skill_id=?',actor.orgId,id);
   if(!row)throw Error('SKILL_NOT_FOUND');assertScope(actor,JSON.parse(row.scope_json),true);return row;
  }
- async function propose(actor,{scope,kind,documentRefs,validFrom,validTo=null,commandKey}){
+ async function propose(actor,{scope,kind,documentRefs,validFrom,validTo=null,commandKey,skillId=null,expectedRevision=null}){
   assertScope(actor,scope,true);
-  if(!Array.isArray(documentRefs)||!documentRefs.length||documentRefs.length>60||new Set(documentRefs).size!==documentRefs.length||documentRefs.some(x=>!bounded(x))||!isDay(validFrom)||(validTo!=null&&(!isDay(validTo)||validTo<=validFrom)))throw Error('INVALID_PROPOSAL');
-  const normalized=normalizeScope(scope),key=keyOf(actor,commandKey),hash=await digest({action:'propose',scope:normalized,kind,documentRefs:[...documentRefs].sort(),validFrom,validTo}),prior=await versionReplay(actor,key,hash);
+  if((skillId!==null&&(!bounded(skillId)||!Number.isInteger(expectedRevision)||expectedRevision<1))||(skillId===null&&expectedRevision!==null)||!Array.isArray(documentRefs)||!documentRefs.length||documentRefs.length>60||new Set(documentRefs).size!==documentRefs.length||documentRefs.some(x=>!bounded(x))||!isDay(validFrom)||(validTo!=null&&(!isDay(validTo)||validTo<=validFrom)))throw Error('INVALID_PROPOSAL');
+  const normalized=normalizeScope(scope),key=keyOf(actor,commandKey),hash=await digest({action:'propose',scope:normalized,kind,documentRefs:[...documentRefs].sort(),validFrom,validTo,skillId,expectedRevision}),prior=await versionReplay(actor,key,hash);
   if(prior)return prior;
+  const previous=skillId?await current(actor,skillId):null;
+  if(previous&&(previous.revision!==expectedRevision||!['in_review','obsolete'].includes(previous.state)||previous.scope_json!==canonical(normalized)||previous.kind!==kind||validFrom<previous.valid_from))throw Error('REVISION_OR_SCOPE_CONFLICT');
   const documents=[];
   for(const ref of documentRefs){const doc=await sourceResolver({actor,scope:normalized,ref});if(!doc||!sameScope(doc.scope,normalized)||doc.sourceDocumentRef!==ref||!bounded(doc.sourceHash)||!['SII','reviewed_original','synthetic'].includes(doc.source))throw Error('UNAUTHORIZED_EVIDENCE');documents.push(doc)}
   const report=learnCommercialModels(documents,kind);
   if(!['inferred','validated'].includes(report.level))throw Error('INSUFFICIENT_EVIDENCE');
   // Synthetic evidence is permanently disqualified from operational automation.
   report.synthetic=documents.some(d=>d.source==='synthetic');
-  const id=crypto.randomUUID(),at=stamp(),model=report.selected?canonical(report.selected):null,scopeJson=canonical(normalized);
-  const statements=[cmd('INSERT INTO commercial_skill_heads_v114(tenant_id,skill_id,current_revision) VALUES(?,?,1)',actor.orgId,id),
-   cmd('INSERT INTO commercial_skill_versions_v114(tenant_id,skill_id,revision,scope_json,kind,state,valid_from,valid_to,model_json,report_json,engine_version,created_by,approved_by,created_at,reason,command_key,request_hash) VALUES(?,?,1,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)',actor.orgId,id,scopeJson,kind,report.level,validFrom,validTo,model,canonical(report),ENGINE_VERSION,actor.userId,at,'proposal',key,hash)];
-  for(const d of documents)statements.push(cmd('INSERT INTO commercial_skill_evidence_v114(tenant_id,skill_id,revision,document_ref,document_identity,source_hash,usage) VALUES(?,?,1,?,?,?,?)',actor.orgId,id,d.sourceDocumentRef,d.documentId,d.sourceHash,report.trainingIds.includes(d.documentId)?'training':report.validationIds.includes(d.documentId)?'validation':'excluded'));
+  if(previous&&report.level==='validated'){
+   const ids=report.validationIds,old=(await cmd('SELECT document_identity FROM commercial_skill_evidence_v114 WHERE tenant_id=? AND skill_id=? AND document_identity IN ('+ids.map(()=>'?').join(',')+') LIMIT 1',actor.orgId,skillId,...ids).all()).results||[];
+   if(old.length)throw Error('NEW_INDEPENDENT_VALIDATION_REQUIRED');
+  }
+  const id=skillId||crypto.randomUUID(),version=previous?previous.revision+1:1,at=stamp(),model=report.selected?canonical(report.selected):null,scopeJson=canonical(normalized);
+  const statements=[];
+  if(!previous)statements.push(cmd('INSERT INTO commercial_skill_heads_v114(tenant_id,skill_id,current_revision) VALUES(?,?,1)',actor.orgId,id));
+  statements.push(cmd('INSERT INTO commercial_skill_versions_v114(tenant_id,skill_id,revision,scope_json,kind,state,valid_from,valid_to,model_json,report_json,engine_version,created_by,approved_by,created_at,reason,command_key,request_hash,prior_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)',actor.orgId,id,version,scopeJson,kind,report.level,validFrom,validTo,model,canonical(report),ENGINE_VERSION,actor.userId,at,previous?'new independent evidence':'proposal',key,hash,previous?.revision??null));
+  if(previous)statements.push(cmd('UPDATE commercial_skill_heads_v114 SET current_revision=? WHERE tenant_id=? AND skill_id=? AND current_revision=?',version,actor.orgId,id,previous.revision));
+  for(const d of documents)statements.push(cmd('INSERT INTO commercial_skill_evidence_v114(tenant_id,skill_id,revision,document_ref,document_identity,source_hash,usage) VALUES(?,?,?,?,?,?,?)',actor.orgId,id,version,d.sourceDocumentRef,d.documentId,d.sourceHash,report.trainingIds.includes(d.documentId)?'training':report.validationIds.includes(d.documentId)?'validation':'excluded'));
   try{await db.batch(statements)}catch(e){const replay=await versionReplay(actor,key,hash);if(replay)return replay;throw e}
   return decode(await current(actor,id));
  }
@@ -52,6 +60,10 @@ export function makeCommercialLearningRepository({db,sourceResolver,receiptResol
   let state,approvedBy=row.approved_by;
   if(action==='approve'){
    if(row.state!=='validated'||!row.model_json||report.synthetic!==false||report.ambiguous||report.level!=='validated'||report.validationIds.length<2||row.created_by===actor.userId)throw Error('APPROVAL_EVIDENCE_REQUIRED');
+   const refs=(await cmd('SELECT document_ref,document_identity,source_hash FROM commercial_skill_evidence_v114 WHERE tenant_id=? AND skill_id=? AND revision=? ORDER BY document_identity LIMIT 61',actor.orgId,skillId,row.revision).all()).results||[];
+   if(!refs.length||refs.length>60)throw Error('APPROVAL_EVIDENCE_REQUIRED');
+   const scope=JSON.parse(row.scope_json);
+   for(const ref of refs){const evidence=await sourceResolver({actor,scope,ref:ref.document_ref});if(!evidence||!sameScope(evidence.scope,scope)||!['SII','reviewed_original'].includes(evidence.source)||evidence.documentId!==ref.document_identity||evidence.sourceHash!==ref.source_hash)throw Error('EVIDENCE_CHANGED_REVIEW_REQUIRED')}
    state='automated';approvedBy=actor.userId;
   }else if(action==='review'){
    if(!['validated','automated'].includes(row.state))throw Error('INVALID_STATE');
