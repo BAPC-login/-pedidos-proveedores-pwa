@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
-import {checkDocument,reconstructCosts,inverseCharge,learnCommercialModels,resolveCommercialSkill,predictNet} from '../../worker/src/commercial-learning-v114.js';
+import {checkDocument,reconstructCosts,inverseCharge,learnCommercialModels,resolveCommercialSkill,predictNet,recommendWithCommercialSkills} from '../../worker/src/commercial-learning-v114.js';
 import {projectSupplierTaxDocumentV1,buildReceiptCostObservation} from '../../worker/src/commercial-sii-adapter-v114.js';
 import {makeCommercialLearningRepository} from '../worker/src/api/commercial-learning-repository-v114.js';
 const scope={tenantId:'tenant-a',buyerRut:'11111111-1',supplierRut:'76000000-K',brandId:'brand-a',locationId:'loc-a'};
@@ -69,8 +69,12 @@ test('separate train/holdout, evidence identity, ambiguity, drift and tenant sco
  const drift=clone(data[4]);drift.charges[0].explicitShares.a.netClp+=100;drift.charges[0].explicitShares.b.netClp-=100;assert.notEqual(learnCommercialModels([...data.slice(0,4),drift]).level,'validated');
 });
 test('rules fail closed for foreign scope, pending or overlapping and expired intervals',()=>{
- const general={id:'general',version:1,kind:'freight',scope:{...scope,locationId:null},state:'automated',approvedBy:'admin',validFrom:'2026-01-01',model:proportional};
+ const general={id:'general',version:1,kind:'freight',scope:{...scope,locationId:null},state:'automated',approvedBy:'admin',validFrom:'2026-01-01',model:proportional,report:{synthetic:false,level:'validated',ambiguous:false,validationIds:['v1','v2']}};
  const specific={...general,id:'specific',scope,state:'in_review'};
+ const d=ccu(),rule={...general,model:fixedBox};
+ assert.equal(recommendWithCommercialSkills(d,[rule]).status,'reconciled');
+ assert.equal(recommendWithCommercialSkills(d,[{...rule,report:{...rule.report,synthetic:true}}]).status,'needs_review');
+ assert.equal(recommendWithCommercialSkills(doc('ccu4',d.lines,[freight(2300)]),[rule]).anomalies[0].reason,'tariff_mismatch');
  assert.equal(resolveCommercialSkill([general],scope,'2026-12-04','freight').state,'applicable');
  assert.equal(resolveCommercialSkill([general,specific],scope,'2026-12-04','freight').state,'needs_review');
  assert.equal(resolveCommercialSkill([general,{...general,id:'duplicate'}],scope,'2026-12-04','freight').reason,'overlapping_rules');
