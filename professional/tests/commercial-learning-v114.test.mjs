@@ -99,7 +99,8 @@ test('candidate repository: durable evidence refs, RBAC, idempotency, OCC, histo
  const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');db.exec(readFileSync(new URL('../candidate-migrations/0016_commercial_learning.sql',import.meta.url),'utf8'));
  const synthetic=netExamples(),reviewed=netExamples('reviewed_original').map(d=>({...d,sourceDocumentRef:'reviewed-'+d.documentId,sourceHash:'reviewed-hash-'+d.documentId}));
  // All datasets in this test are fixtures. reviewed_original exercises the transition branch only.
- const docs=[...synthetic,...reviewed];const d=ccu(),reconstruction=reconstructCosts(d,{f:fixedBox});
+ const newDocs=netExamples('reviewed_original').map((d,i)=>({...d,documentId:'new'+i,sourceDocumentRef:'new-ref'+i,sourceHash:'new-hash'+i,issueDate:'2026-12-0'+(i+1)}));
+ const docs=[...synthetic,...reviewed,...newDocs];const d=ccu(),reconstruction=reconstructCosts(d,{f:fixedBox});
  const actor={orgId:'tenant-a',userId:'author',role:'admin',commercialScopes:[scope]},approver={...actor,userId:'approver'};
  const repo=makeCommercialLearningRepository({db:dbAdapter(db),sourceResolver:async({ref})=>docs.find(x=>x.sourceDocumentRef===ref),receiptResolver:async()=>({id:'r1',revision:1,status:'completed',projection:d,reconstruction,receivedPhysicalUnits:2,ruleRef:null})});
  const request={scope,kind:'freight',documentRefs:synthetic.map(d=>d.sourceDocumentRef),validFrom:'2026-12-04',commandKey:'proposal-1'};
@@ -122,6 +123,12 @@ test('candidate repository: durable evidence refs, RBAC, idempotency, OCC, histo
   const reverted=await repo.transition(approver,{skillId:s.id,expectedRevision:3,action:'rollback',targetRevision:2,reason:'restore candidate for review',commandKey:'rollback-1'});assert.equal(reverted.version,4);assert.equal(reverted.state,'in_review');assert.equal(reverted.approvedBy,null);
   assert.equal((await repo.getVersion(actor,s.id,2)).state,'automated');
   await assert.rejects(repo.getVersion({...actor,orgId:'tenant-b'},s.id,2),/NOT_FOUND/);
+  await assert.rejects(repo.propose(actor,{...request,skillId:s.id,expectedRevision:4,documentRefs:reviewed.map(d=>d.sourceDocumentRef),commandKey:'reuse-old'}),/NEW_INDEPENDENT_VALIDATION/);
+  const revised=await repo.propose(actor,{...request,skillId:s.id,expectedRevision:4,documentRefs:newDocs.map(d=>d.sourceDocumentRef),validFrom:'2026-12-05',commandKey:'new-version'});
+  assert.equal(revised.id,s.id);assert.equal(revised.version,5);assert.equal(revised.state,'validated');assert.equal(revised.approvedBy,null);
+  newDocs[0].sourceHash='changed-hash';
+  await assert.rejects(repo.transition(approver,{skillId:s.id,expectedRevision:5,action:'approve',reason:'stale source',commandKey:'approve-stale'}),/EVIDENCE_CHANGED/);
+  newDocs[0].sourceHash='new-hash0';
   const obsRequest={receiptId:'r1',expectedReceiptRevision:1,lineId:'445433',confirmedGrossUnitClp:25930,reason:'typo',commandKey:'obs-1'};
   const o=await repo.recordObservation(actor,obsRequest);assert.equal(o.physicalUnits,2);assert.equal(o.learningEffect,'none_until_review');assert.equal((await repo.recordObservation(actor,obsRequest)).id,o.id);
   await assert.rejects(repo.recordObservation(actor,{...obsRequest,confirmedGrossUnitClp:25000}),/IDEMPOTENCY/);
