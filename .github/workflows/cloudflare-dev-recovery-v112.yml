@@ -1,0 +1,51 @@
+name: Cloudflare DEV read-only recovery gate
+on:
+  push:
+    branches: [dev/sii-procurement-v112]
+    paths: ['.github/workflows/cloudflare-dev-recovery-v112.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-dev-recovery-v112
+  cancel-in-progress: true
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/dev/sii-procurement-v112'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify existing DEV worker and D1 binding without mutations
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: f1adc1e73490ce30fe3c1588d2ca57fb
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          assert.ok(process.env.CF_TOKEN,'Existing Cloudflare deployment credential unavailable');
+          const root='https://api.cloudflare.com/client/v4/accounts/'+process.env.CF_ACCOUNT;
+          async function cf(path,body){
+            const response=await fetch(root+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+process.env.CF_TOKEN,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(15000)});
+            const payload=await response.json();
+            assert.ok(response.ok&&payload.success===true,'Cloudflare probe rejected: HTTP '+response.status+' codes '+(payload.errors||[]).map(e=>e.code).join(','));
+            return payload.result;
+          }
+          const settings=await cf('/workers/scripts/pedidos-pro-ai-dev/settings');
+          const binding=settings.bindings.find(b=>b.name==='DB'&&b.type==='d1');
+          const id=binding?.database_id||binding?.id;
+          assert.match(String(id||''),/^[a-f0-9-]{36}$/i,'Existing D1 binding required');
+          const metadata=await cf('/d1/database/'+id);
+          assert.match(String(metadata.name||''),/(?:^|[-_])dev(?:$|[-_])/i,'Fail closed: DB name must explicitly identify DEV');
+          const result=(await cf('/d1/database/'+id+'/query',{sql:'SELECT 1 AS ok'}))[0];
+          assert.equal(result.success,true);assert.equal(result.results[0].ok,1);
+          assert.equal(result.meta.rows_written,0);
+          console.log(JSON.stringify({devD1:'PASS',rowsRead:result.meta.rows_read,rowsWritten:result.meta.rows_written}));
+          const health=await fetch('https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev/platform/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          assert.ok(health.ok,'DEV health HTTP '+health.status);
+          const value=await health.json();
+          assert.equal(value.environment,'development');
+          console.log(JSON.stringify({worker:'PASS',environment:value.environment,release:value.release||value.version||null}));
+          JS

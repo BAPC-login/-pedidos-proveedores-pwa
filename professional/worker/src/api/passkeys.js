@@ -2,7 +2,7 @@ import {HttpError,hashRequestIp,normalizeEmail,nowIso,randomToken,readJson,sha25
 import {writeAudit} from '../auth.js';
 
 const CHALLENGE_TTL_MS=5*60*1000;
-let schemaPromise=null;
+const completedByBinding=new WeakMap();
 const decoder=new TextDecoder();
 const encoder=new TextEncoder();
 
@@ -17,8 +17,8 @@ function displayNameFor(actor){return String(actor.displayName||actor.email||'Us
 function futureIso(ms){return new Date(Date.now()+ms).toISOString()}
 
 async function ensurePasskeySchema(env){
-  if(schemaPromise)return schemaPromise;
-  schemaPromise=(async()=>{
+  if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);
+  const completed=await (async()=>{
     await env.DB.batch([
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS passkey_credentials(
         id TEXT PRIMARY KEY,
@@ -46,8 +46,9 @@ async function ensurePasskeySchema(env){
       env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_webauthn_challenge_user ON webauthn_challenges(user_id,ceremony,expires_at)')
     ]);
     return true;
-  })().catch(error=>{schemaPromise=null;throw error});
-  return schemaPromise;
+  })();
+  completedByBinding.set(env.DB,completed);
+  return completed;
 }
 
 function readCborLength(bytes,state,additional){

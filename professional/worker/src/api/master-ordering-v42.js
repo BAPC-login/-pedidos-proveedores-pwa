@@ -2,12 +2,12 @@ import {HttpError,ROLES,assertMinimumRole,nowIso,readJson} from '../core.js';
 import {writeAudit} from '../auth.js';
 
 const rows=result=>result?.results||[];
-let schemaPromise=null;
+const completedByBinding=new WeakMap();
 const locationAllowed=(actor,id)=>actor.locationScope?.includes?.('*')||actor.locationScope?.includes?.(id);
 
 async function ensureSchema(env){
-  if(schemaPromise)return schemaPromise;
-  schemaPromise=(async()=>{
+  if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);
+  const completed=await (async()=>{
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS master_list_preferences(
       org_id TEXT NOT NULL,cost_center_id TEXT NOT NULL,product_order_mode TEXT NOT NULL DEFAULT 'alphabetical',
       updated_by TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(org_id,cost_center_id))`).run();
@@ -16,8 +16,9 @@ async function ensureSchema(env){
       sort_order INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,
       PRIMARY KEY(org_id,cost_center_id,category_id,product_id))`).run();
     await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_master_list_order_lookup ON master_list_product_order(org_id,cost_center_id,category_id,sort_order,product_id)').run();
-  })().catch(error=>{schemaPromise=null;throw error});
-  return schemaPromise;
+  })();
+  completedByBinding.set(env.DB,completed);
+  return completed;
 }
 
 async function requireCenter(env,actor,costCenterId){

@@ -130,4 +130,4 @@ function installInteractionOwner(){
   }).observe(document.body,{subtree:true,childList:true});
 }
 
-export function initializeCheckoutInvoiceV29(){if(initialized)return;initialized=true;injectStyles();registerRouteRenderer('receiving',renderOrdersV29);installInteractionOwner();window.NuvastoV29=Object.freeze({version:VERSION,openCheckout:openCheckoutV29,stopProgress})}
+export function initializeCheckoutInvoiceV29(){if(initialized)return;initialized=true;injectStyles();/* Checkout is opened by its dedicated actions; receiving belongs to enterprise. */installInteractionOwner();window.NuvastoV29=Object.freeze({version:VERSION,openCheckout:openCheckoutV29,stopProgress})}

@@ -4,16 +4,30 @@ on:
     branches: [develop]
     paths: ['professional/**','worker/**','wrangler.jsonc','.github/workflows/deploy-development.yml']
   workflow_dispatch:
+    inputs:
+      copy_catalog:
+        description: 'Optional: copy real operational catalog production (GET-only) -> isolated DEV QA'
+        type: choice
+        options: [none, dry_run, apply]
+        default: none
+      run_ai_canary:
+        description: 'Opt in to existing external Gemini API usage (requires budget approval)'
+        type: boolean
+        default: false
 permissions: {contents: read, statuses: write}
 concurrency: {group: deploy-nuvasto-development, cancel-in-progress: true}
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: {node-version: '22'}
+
+      - name: Install XML parser dependencies
+        working-directory: professional
+        run: npm install --no-audit --no-fund --ignore-scripts
 
       - name: Validate development candidate
         id: candidate
@@ -101,14 +115,9 @@ jobs:
           bootstrap_token=$(openssl rand -hex 32)
           echo "::add-mask::$bootstrap_token"
           printf '%s' "$bootstrap_token" | npx wrangler secret put BOOTSTRAP_ADMIN_TOKEN --config wrangler.develop.toml
-          for attempt in $(seq 1 12); do
-            if NUVASTO_BOOTSTRAP_TOKEN="$bootstrap_token" node tests/development-seed.mjs; then
-              echo 'configured=true' >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if [ "$attempt" = "12" ]; then echo '::error::BOOTSTRAP_ADMIN_TOKEN no se propagó a tiempo'; exit 1; fi
-            sleep 5
-          done
+          # The seed itself retries only bootstrap-token propagation (HTTP 403).
+          NUVASTO_BOOTSTRAP_TOKEN="$bootstrap_token" node tests/development-seed.mjs
+          echo 'configured=true' >> "$GITHUB_OUTPUT"
 
       - name: Full destructive E2E on isolated DEV only
         id: e2e
@@ -140,9 +149,59 @@ jobs:
           NUVASTO_E2E_PASSWORD: '${{ secrets.NUVASTO_DEV_E2E_PASSWORD }}'
         run: node tests/development-supplier-profile-e2e-v94.mjs
 
+      - name: Unified invoice reception E2E on isolated DEV
+        id: unified_invoice_e2e
+        if: always() && steps.verify.outcome == 'success' && steps.seed.outputs.configured == 'true'
+        working-directory: professional
+        env:
+          NUVASTO_BASE_URL: 'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev'
+          NUVASTO_E2E_EMAIL: 'e2e@nuvasto.dev'
+          NUVASTO_E2E_PASSWORD: '${{ secrets.NUVASTO_DEV_E2E_PASSWORD }}'
+        run: node tests/development-unified-invoice-reception-v100.mjs
+
+      - name: Install browser test engines
+        id: browser_engines
+        if: always() && !cancelled() && steps.verify.outcome == 'success' && steps.seed.outputs.configured == 'true'
+        working-directory: professional
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium webkit
+
+      - name: Authenticated iPhone WebKit and desktop Chromium smoke
+        id: browser_smoke
+        if: always() && !cancelled() && steps.browser_engines.outcome == 'success' && steps.seed.outputs.configured == 'true'
+        working-directory: professional
+        env:
+          NUVASTO_BASE_URL: 'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev'
+          NUVASTO_E2E_EMAIL: 'e2e@nuvasto.dev'
+          NUVASTO_E2E_PASSWORD: '${{ secrets.NUVASTO_DEV_E2E_PASSWORD }}'
+        run: node tests/development-browser-smoke-v107.mjs
+
+      - name: Preview real catalog copy without writing
+        id: qa_catalog_preview
+        if: github.event_name == 'workflow_dispatch' && (inputs.copy_catalog == 'dry_run' || inputs.copy_catalog == 'apply') && steps.seed.outputs.configured == 'true'
+        working-directory: professional
+        env:
+          NUVASTO_QA_SOURCE_TOKEN: '${{ secrets.NUVASTO_QA_SOURCE_TOKEN }}'
+          NUVASTO_DEV_E2E_PASSWORD: '${{ secrets.NUVASTO_DEV_E2E_PASSWORD }}'
+          NUVASTO_QA_COPY_CONFIRM: COPIAR_CATALOGO_A_DEV
+          NUVASTO_QA_DRY_RUN: 'true'
+        run: node scripts/qa-copy-catalog-v98.mjs
+
+      - name: Copy catalog into isolated DEV after valid preview
+        id: qa_catalog_import
+        if: github.event_name == 'workflow_dispatch' && inputs.copy_catalog == 'apply' && steps.qa_catalog_preview.outcome == 'success'
+        working-directory: professional
+        env:
+          NUVASTO_QA_SOURCE_TOKEN: '${{ secrets.NUVASTO_QA_SOURCE_TOKEN }}'
+          NUVASTO_DEV_E2E_PASSWORD: '${{ secrets.NUVASTO_DEV_E2E_PASSWORD }}'
+          NUVASTO_QA_COPY_CONFIRM: COPIAR_CATALOGO_A_DEV
+          NUVASTO_QA_DRY_RUN: 'false'
+        run: node scripts/qa-copy-catalog-v98.mjs
+
       - name: Real invoice AI canary on DEV
         id: ai_canary
-        if: steps.seed.outputs.configured == 'true' && steps.secrets.outputs.configured == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.run_ai_canary == true && steps.seed.outputs.configured == 'true' && steps.secrets.outputs.configured == 'true'
         working-directory: professional
         env:
           NUVASTO_BASE_URL: 'https://pedidos-pro-ai-dev.botreservasmultilocal.workers.dev'
@@ -155,9 +214,9 @@ jobs:
         shell: bash
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |
-          if [ "${{ steps.candidate.outcome }}" = "success" ] && [ "${{ steps.deploy.outcome }}" = "success" ] && [ "${{ steps.ip_hash_salt.outcome }}" = "success" ] && [ "${{ steps.verify.outcome }}" = "success" ] && [ "${{ steps.seed.outcome }}" != "failure" ] && [ "${{ steps.e2e.outcome }}" != "failure" ] && [ "${{ steps.branding_e2e.outcome }}" != "failure" ] && [ "${{ steps.supplier_e2e.outcome }}" != "failure" ] && [ "${{ steps.ai_canary.outcome }}" != "failure" ]; then
+          if [ "${{ steps.candidate.outcome }}" = "success" ] && [ "${{ steps.deploy.outcome }}" = "success" ] && [ "${{ steps.ip_hash_salt.outcome }}" = "success" ] && [ "${{ steps.verify.outcome }}" = "success" ] && [ "${{ steps.seed.outcome }}" != "failure" ] && [ "${{ steps.e2e.outcome }}" != "failure" ] && [ "${{ steps.branding_e2e.outcome }}" != "failure" ] && [ "${{ steps.supplier_e2e.outcome }}" != "failure" ] && [ "${{ steps.unified_invoice_e2e.outcome }}" != "failure" ] && [ "${{ steps.browser_smoke.outcome }}" = "success" ] && [ "${{ steps.qa_catalog_preview.outcome }}" != "failure" ] && [ "${{ steps.qa_catalog_import.outcome }}" != "failure" ] && [ "${{ steps.ai_canary.outcome }}" != "failure" ]; then
             state=success
-            if [ "${{ steps.seed.outputs.configured }}" = "true" ] && [ "${{ steps.secrets.outputs.configured }}" = "true" ]; then description='Nuvasto DEV · current UI + operación + proveedores + logos + IA OK'; else description='Nuvasto DEV current verificado; cobertura opcional incompleta'; fi
+            if [ "${{ steps.ai_canary.outcome }}" = "success" ]; then description='Nuvasto DEV · operación, navegador e IA OK'; else description='Nuvasto DEV · operación y navegador OK; IA externa no ejecutada'; fi
           else
             state=failure
             description='Nuvasto DEV no quedó listo'

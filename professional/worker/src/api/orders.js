@@ -1,3 +1,4 @@
+import {noInvoiceArchiveSql,archiveDeadlineSql} from './order-archive-v112.js';
 import {
   HttpError,
   ROLES,
@@ -130,6 +131,8 @@ export async function listOrders(env, actor, url) {
   return rows(result).filter(order => locationAllowed(actor, order.location_id)).map(order => ({
     id: order.id,
     folio: order.folio,
+    batchId:order.batch_id||'',
+    archiveReason:order.archive_reason||'',archiveDeadline:order.archive_deadline||'',
     status: order.status,
     supplierId: order.supplier_id,
     supplierName: order.supplier_name,
@@ -154,7 +157,7 @@ export async function listOrders(env, actor, url) {
 
 export async function getOrder(env, actor, orderId) {
   const order = await env.DB.prepare(`
-    SELECT o.*, s.name AS supplier_name, l.name AS location_name,
+    SELECT o.*, CASE WHEN ${noInvoiceArchiveSql()} THEN 'invoice_timeout' ELSE '' END AS archive_reason,${archiveDeadlineSql()} AS archive_deadline, s.name AS supplier_name, l.name AS location_name,
       cc.id AS cost_center_id, cc.name AS cost_center_name,
       requester.display_name AS requested_by_name, approver.display_name AS approved_by_name
     FROM orders o
@@ -167,14 +170,20 @@ export async function getOrder(env, actor, orderId) {
     WHERE o.id = ? AND o.org_id = ?
   `).bind(orderId, actor.orgId).first();
   if (!order || !locationAllowed(actor, order.location_id)) throw new HttpError(404, 'Pedido no encontrado', 'not_found');
-  const [items, events, receptions] = await Promise.all([
+  const [items, events, receptions, extras] = await Promise.all([
     env.DB.prepare(`SELECT * FROM order_items WHERE order_id = ? ORDER BY sort_order, created_at`).bind(orderId).all(),
     env.DB.prepare(`SELECT e.*, u.display_name AS actor_name FROM order_events e LEFT JOIN users u ON u.id = e.actor_user_id WHERE e.order_id = ? ORDER BY e.created_at DESC`).bind(orderId).all(),
-    env.DB.prepare(`SELECT id, status, received_at, created_at, notes FROM receptions WHERE order_id = ? ORDER BY created_at DESC`).bind(orderId).all()
+    env.DB.prepare(`SELECT id, status, received_at, created_at, notes FROM receptions WHERE order_id = ? ORDER BY created_at DESC`).bind(orderId).all(),
+    env.DB.prepare('SELECT e.id,e.product_id,e.source_description,e.quantity_accepted,e.quantity_rejected,e.unit,e.reception_id FROM reception_extra_items e WHERE e.org_id=? AND e.order_id=? ORDER BY e.created_at DESC').bind(actor.orgId,orderId).all()
   ]);
   return {
     id: order.id,
     folio: order.folio,
+    batchId: order.batch_id || '',
+    archiveReason: order.archive_reason || '',
+    archiveDeadline: order.archive_deadline || '',
+    emittedAt: order.emitted_at || null,
+    sentAt: order.sent_at || null,
     status: order.status,
     supplierId: order.supplier_id,
     supplierName: order.supplier_name,
@@ -206,6 +215,7 @@ export async function getOrder(env, actor, orderId) {
       quantityReceived: Number(item.quantity_received || 0),
       quantityRejected: Number(item.quantity_rejected || 0)
     })),
+    extraItems: rows(extras).map(e=>({id:e.id,productId:e.product_id,name:e.source_description,quantityAccepted:Number(e.quantity_accepted),quantityRejected:Number(e.quantity_rejected),unit:e.unit,receptionId:e.reception_id})),
     events: rows(events).map(event => ({id: event.id, from: event.from_status, to: event.to_status, reason: event.reason, actor: event.actor_name, createdAt: event.created_at})),
     receptions: rows(receptions).map(reception => ({id: reception.id, status: reception.status, receivedAt: reception.received_at, notes: reception.notes, createdAt: reception.created_at}))
   };

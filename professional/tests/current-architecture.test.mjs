@@ -43,7 +43,8 @@ assert.match(sw,/importScripts\('\.\/sw-release\.js'\)/,'service worker must con
 assert.match(sw,/deleteStaleNuvastoCaches/,'activation must delete stale Nuvasto caches');
 assert.match(sw,/key\.startsWith\('nuvasto-'\).*key!==CACHE_VERSION.*key!==DATA_CACHE/s,'only the current shell and current data cache may survive activation');
 assert.doesNotMatch(sw,/PREVIOUS_CACHE_VERSION|LEGACY_CACHE_VERSION|PREVIOUS_VERSION/,'old cache generations must not be retained or referenced');
-assert.match(sw,/client\.navigate\(client\.url\)/,'activated releases must replace already-open stale clients');
+assert.doesNotMatch(sw,/client\.navigate\(client\.url\)/,'activation must not interrupt login or unsaved work');
+assert.match(sw,/NUVASTO_SW_UPDATED/,'activation must notify clients of the new release');
 assert.match(sw,/Promise\.all\(PRECACHE\.map/,'current shell installation must remain atomic');
 assert.match(sw,/app-release-guard\.js/,'release guard must be available offline with the current shell');
 
@@ -57,6 +58,13 @@ assert.doesNotMatch(professional,/setTimeout\(initializeProfessional/,'authentic
 assert.match(professional,/app-catalog-current\.js/,'authenticated runtime must use the catalog entry that cannot own suppliers');
 assert.doesNotMatch(professional,/initializeCatalogV32/,'legacy catalog initializer must not be reachable from the authenticated runtime');
 
+const activeRouteModules=['app-navigation.js','app-checkout-invoice-v29.js','app-orders.js','app-catalog-current.js','app-documents.js','app-enterprise.js','app-procurement.js','app-runtime.js','app-dashboard-v82.js','app-platform-control.js','app-purchase-contexts-v111.js'];
+const owners=new Map();for(const module of activeRouteModules){for(const match of read('web/'+module).matchAll(/registerRouteRenderer\('([^']+)'\s*,/g)){assert.ok(!owners.has(match[1]),'duplicate active route '+match[1]+' in '+module+' and '+owners.get(match[1]));owners.set(match[1],module)}}
+assert.equal(owners.get('events'),'app-purchase-contexts-v111.js');
+assert.equal(owners.get('receiving'),'app-enterprise.js');
+assert.equal(owners.get('dashboard'),'app-dashboard-v82.js');
+assert.match(router,/\['dashboard','renderDashboardV82'\]/);
+assert.match(router,/\['receiving','renderReceivingV41'\]/);
 assert.match(router,/duplicate_route_owner/,'route registry must block accidental competing owners');
 assert.match(router,/route_registration_blocked/,'preferred route ownership must reject later overrides');
 assert.match(navigation,/app-suppliers\.js/,'Proveedores must resolve to the current supplier workspace');

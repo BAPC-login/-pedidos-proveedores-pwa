@@ -15,6 +15,7 @@ import {initializeReceivingPlusV44 as initializeReception} from './app-reception
 import {initializeRuntimeV57 as initializeRuntime} from './app-runtime.js';
 import {initializePaymentWorkflow} from './app-payment-workflow.js';
 import {initializeOrderWorkflow} from './app-order-workflow.js';
+import {initializeEventsV111} from './app-purchase-contexts-v111.js';
 import {initializeDashboardV82} from './app-dashboard-v82.js';
 import {initializeReconciliationV82} from './app-reconciliation-v82.js';
 import {initializeProfessionalV20 as initializePlatformControl} from './app-platform-control.js';
@@ -27,8 +28,7 @@ function applyCurrentDensity(){if(document.querySelector('#nuvastoCurrentDensity
 #mainContent .v32-card{box-shadow:none!important}.v32-page{gap:10px!important}
 @media(max-width:680px){#mainContent :is(.v32-head,.v40-dashboard-head,.v33-head,.v41-head,.experience-head,.page-head) :is(h1,h2){font-size:20px!important}}
 `;document.head.append(style)}
-function localMonth(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago',year:'numeric',month:'2-digit'}).formatToParts(new Date()),map=Object.fromEntries(parts.map(item=>[item.type,item.value]));return`${map.year}-${map.month}`}
-function warmMasterOrder(){if(masterWarmStarted||!state.token)return;masterWarmStarted=true;const run=()=>{Promise.allSettled([import('./app-master-order.js'),api('/api/operations-bootstrap-v45',{persist:true,timeout:12000}),loadProcurementSettings(false),api(`/api/budgets?month=${localMonth()}`,{persist:true,timeout:10000})]).then(results=>{if(results.slice(1).every(item=>item.status==='rejected'))masterWarmStarted=false}).catch(()=>{masterWarmStarted=false})};if('requestIdleCallback'in window)requestIdleCallback(run,{timeout:1400});else setTimeout(run,120)}
+function warmMasterOrder(){if(masterWarmStarted)return;masterWarmStarted=true;void import('./app-master-order.js').catch(()=>{masterWarmStarted=false})}
 export function initializeProfessional(){
   if(initialized)return;
   initialized=true;
@@ -48,6 +48,7 @@ export function initializeProfessional(){
   initializeOrderWorkflow();
   initializeRuntime();
   initializeDashboardV82();
+  initializeEventsV111();
   initializeReconciliationV82();
   initializePlatformControl();
   warmMasterOrder();

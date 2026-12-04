@@ -1,5 +1,6 @@
 import {$,$$,esc,state,api,toast,setBusy,queueMutation,showApp,logoutLocal,roleNames,isAdmin} from './app-core.js';
 import {navigate} from './app-views.js';
+import {openModal as openCanonicalModal} from './app-modal.js';
 import {openOrderDetail as openProfessionalOrderDetail} from './app-order-detail.js';
 import {openInvoiceAnalysis} from './app-invoices.js';
 
@@ -97,7 +98,7 @@ function openBootstrap(){
 }
 
 function openSupplier(){
-  openModal({
+  openCanonicalModal({
     eyebrow:'ABASTECIMIENTO',
     title:'Nuevo proveedor',
     subtitle:'Los datos de contacto y condiciones pueden completarse después.',
@@ -116,7 +117,7 @@ function openSupplier(){
       await api('/api/suppliers',{method:'POST',json:Object.fromEntries(form)});
       state.cache.suppliers=[];
       toast('Proveedor creado');
-      await navigate('suppliers');
+      await (await import('./app-router.js')).openRoute('suppliers','',{replace:true});
     }
   });
 }
@@ -127,7 +128,8 @@ async function openProduct(){
     toast('Primero crea al menos un proveedor','error');
     return openSupplier();
   }
-  openModal({
+  let createdProductId='';
+  openCanonicalModal({
     eyebrow:'CATÁLOGO',
     title:'Nuevo producto',
     subtitle:'Configura el formato real de compra y los centros donde se utilizará.',
@@ -173,8 +175,12 @@ async function openProduct(){
         contentUnit:form.get('baseUnit'),
         costCenterIds
       };
-      const created=await api('/api/products',{method:'POST',json});
-      await api(`/api/products/${created.product.id}/suppliers`,{
+      if(!createdProductId){
+        const created=await api('/api/products',{method:'POST',json});
+        createdProductId=String(created.product?.id||'');
+        if(!createdProductId)throw new Error('No se pudo identificar el producto creado; verifica el catálogo antes de repetir');
+      }
+      await api(`/api/products/${encodeURIComponent(createdProductId)}/suppliers`,{
         method:'POST',
         json:{
           supplierId:form.get('supplierId'),
@@ -186,7 +192,7 @@ async function openProduct(){
       });
       state.cache.products=[];
       toast('Producto creado y vinculado al proveedor');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }
@@ -209,7 +215,7 @@ async function openCostCenter(){
       await api('/api/cost-centers',{method:'POST',json:Object.fromEntries(form)});
       state.cache.costCenters=[];
       toast('Centro de costo creado');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }
@@ -231,7 +237,7 @@ async function assignCostCenters(productId){
       await api(`/api/products/${productId}/cost-centers`,{method:'PUT',json:{costCenterIds}});
       state.cache.products=[];
       toast('Centros actualizados');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }
@@ -266,7 +272,7 @@ async function linkSupplier(productId){
       }});
       state.cache.products=[];
       toast('Proveedor vinculado');
-      await navigate('catalog');
+      await (await import('./app-router.js')).openRoute('catalog','',{replace:true});
     }
   });
 }

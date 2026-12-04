@@ -10,7 +10,8 @@ const MARKER_KEY='schema-core-v32-ready-v45';
 const MARKER_VERSION=Number(SCHEMA_VERSION);
 const PERFORMANCE_MARKER='performance-indexes-r52';
 const EXTRA_RECEPTION_MARKER='reception-extra-items-v88';
-let initializationPromise=null;
+// Cache only completed, plain-data results; never share request-owned pending I/O.
+const completedByBinding=new WeakMap();
 
 async function markerReady(db){try{const row=await db.prepare('SELECT item_count FROM data_seed_state WHERE seed_key = ?').bind(MARKER_KEY).first();return Number(row?.item_count||0)>=MARKER_VERSION}catch{return false}}
 async function persistMarker(db){try{await db.prepare(`INSERT INTO data_seed_state(seed_key,item_count,completed_at) VALUES(?,?,?) ON CONFLICT(seed_key) DO UPDATE SET item_count=excluded.item_count,completed_at=excluded.completed_at`).bind(MARKER_KEY,MARKER_VERSION,new Date().toISOString()).run()}catch(error){console.warn('schema_marker_write_failed',error?.message||error)}}
@@ -21,4 +22,21 @@ async function ensureExtraReceptionV88(db){try{await db.prepare(`CREATE TABLE IF
   db.prepare('CREATE INDEX IF NOT EXISTS idx_reception_extras_order ON reception_extra_items(org_id,order_id,product_id,created_at DESC)'),
   db.prepare(`INSERT INTO data_seed_state(seed_key,item_count,completed_at) VALUES(?,?,?) ON CONFLICT(seed_key) DO UPDATE SET item_count=excluded.item_count,completed_at=excluded.completed_at`).bind(EXTRA_RECEPTION_MARKER,1,new Date().toISOString())
 ]);return true}catch(error){console.warn('reception_extra_items_v88_failed',error?.message||error);throw error}}
-export async function ensureSchema(env){if(!env.DB)throw new Error('D1 binding DB is not available');if(initializationPromise)return initializationPromise;initializationPromise=(async()=>{if(await markerReady(env.DB)){const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB)]);return{initialized:true,seeded:false,version:SCHEMA_VERSION,statements:0,fastPath:true,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}}const result=await ensureLegacySchema(env);await persistMarker(env.DB);const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB)]);return{...result,fastPath:false,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}})().catch(error=>{initializationPromise=null;throw error});return initializationPromise}
+const CONTEXT_MARKER='procurement-context-v105';
+async function ensureContextNotesV105(db){
+  const ready=await db.prepare('SELECT item_count FROM data_seed_state WHERE seed_key=?').bind(CONTEXT_MARKER).first();
+  if(Number(ready?.item_count||0)>=1)return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS procurement_context_notes(
+      version_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+      entity_kind TEXT NOT NULL CHECK(entity_kind IN ('order','invoice')),
+      entity_id TEXT NOT NULL,note TEXT NOT NULL CHECK(length(note)<=500),
+      actor_id TEXT NOT NULL,created_at TEXT NOT NULL)`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_procurement_context_latest ON procurement_context_notes(org_id,entity_kind,entity_id,version_id DESC)'),
+    db.prepare(`INSERT INTO data_seed_state(seed_key,item_count,completed_at) VALUES(?,?,?) ON CONFLICT(seed_key) DO UPDATE SET item_count=excluded.item_count,completed_at=excluded.completed_at`).bind(CONTEXT_MARKER,1,new Date().toISOString())
+  ]);
+}
+export async function ensureSchema(env){if(!env.DB)throw new Error('D1 binding DB is not available');if(completedByBinding.has(env.DB))return completedByBinding.get(env.DB);const completed=await (async()=>{if(await markerReady(env.DB)){const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB),ensureContextNotesV105(env.DB)]);return{initialized:true,seeded:false,version:SCHEMA_VERSION,statements:0,fastPath:true,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}}const result=await ensureLegacySchema(env);await persistMarker(env.DB);const[performanceIndexesAdded,extraReceptionReady]=await Promise.all([ensurePerformanceIndexes(env.DB),ensureExtraReceptionV88(env.DB),ensureContextNotesV105(env.DB)]);return{...result,fastPath:false,performanceIndexesAdded,extraReceptionV88:true,extraReceptionCreated:extraReceptionReady}})();
+  completedByBinding.set(env.DB,completed);
+  return completed;}

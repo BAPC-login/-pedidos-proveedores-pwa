@@ -6,4 +6,7 @@ assert.match(sw,/deleteStaleNuvastoCaches/,'activation must delete stale Nuvasto
 assert.doesNotMatch(sw,/LEGACY_CACHE_VERSION|PREVIOUS_CACHE_VERSION|PREVIOUS_VERSION/,'no historical cache lineage may remain active');
 assert.doesNotMatch(sw,/'\.\/app-mobile-runtime\.js'/,'mobile runtime must remain on-demand instead of install precache');
 assert.match(sw,/app-copy-policy\.js/,'copy policy remains in the current critical shell');
+const app=fs.readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+assert.doesNotMatch(sw,/client\.navigate\(client\.url\)/,'activation must not navigate live clients');
+assert.doesNotMatch(app,/location\.reload\s*\(/,'controller takeover must not reload a pending login');
 console.log('release cache contract: OK · latest-only generation');
