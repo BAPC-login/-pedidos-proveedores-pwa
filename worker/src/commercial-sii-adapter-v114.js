@@ -37,11 +37,14 @@ export function projectSupplierTaxDocumentV1({document:d,scope,sourceHash,source
 
 // Purchase receipt is a quantity/cost observation, not an inventory valuation or payment.
 // Do not use a mutable "latest price" or apply a confirmed historical receipt retroactively.
-const reasons=new Set(['freight','discount','conversion','tax','price','surcharge','delivery_difference','bonus','typo','other']);
+const reasons=new Set(['confirmed','freight','discount','conversion','tax','price','surcharge','delivery_difference','bonus','typo','other']);
 export function buildReceiptCostObservation({projection,reconstruction,lineId,confirmedGrossUnitClp,receivedPhysicalUnits,reason,ruleRef}){
  const d=validateCommercialDocument(projection);
  const line=d.lines.find(l=>l.id===lineId&&l.kind==='merchandise');
  const rec=reconstruction?.lines?.find(l=>l.lineId===lineId);
- if(!line||!rec||reconstruction.status!=='reconciled'||!Number.isFinite(confirmedGrossUnitClp)||confirmedGrossUnitClp<0||confirmedGrossUnitClp>1e12||!Number.isFinite(receivedPhysicalUnits)||receivedPhysicalUnits<0||receivedPhysicalUnits>line.packages*line.unitsPerPackage||!reasons.has(reason))throw Error('INVALID_RECEIPT_COST_OBSERVATION');
- return {version:1,documentId:d.documentId,sourceHash:d.sourceHash,lineId,physicalUnits:receivedPhysicalUnits,recommendedGrossUnitClp:rec.grossUnitClp,confirmedGrossUnitClp,deltaClp:confirmedGrossUnitClp-rec.grossUnitClp,reason,ruleRef:ruleRef??null,validation:'pending_review',learningEffect:'none_until_review',accountingCostClp:null};
+ if(!line||!rec||reconstruction.status!=='reconciled'||reconstruction.documentId!==d.documentId||reconstruction.sourceHash!==d.sourceHash||!Number.isFinite(confirmedGrossUnitClp)||confirmedGrossUnitClp<0||confirmedGrossUnitClp>1e12||!Number.isFinite(receivedPhysicalUnits)||receivedPhysicalUnits<0||receivedPhysicalUnits>line.packages*line.unitsPerPackage||(!reasons.has(reason)&&reason!==null))throw Error('INVALID_RECEIPT_COST_OBSERVATION');
+ const changed=Math.abs(confirmedGrossUnitClp-rec.grossUnitClp)>0.00000051;
+ if(changed&&(!reason||reason==='confirmed'))throw Error('CORRECTION_REASON_REQUIRED');
+ if(!changed&&reason&&reason!=='confirmed')throw Error('INVALID_CONFIRMATION_REASON');
+ return {version:1,documentId:d.documentId,sourceHash:d.sourceHash,lineId,physicalUnits:receivedPhysicalUnits,recommendedGrossUnitClp:rec.grossUnitClp,confirmedGrossUnitClp,deltaClp:confirmedGrossUnitClp-rec.grossUnitClp,reason:reason||'confirmed',ruleRef:ruleRef??null,validation:'pending_review',learningEffect:'none_until_review',accountingCostClp:null};
 }
