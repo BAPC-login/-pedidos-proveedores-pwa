@@ -43,12 +43,12 @@ export function makeCommercialLearningRepository({db,sourceResolver,receiptResol
   try{await db.batch(statements)}catch(e){const replay=await versionReplay(actor,key,hash);if(replay)return replay;throw e}
   return decode(await current(actor,id));
  }
- async function transition(actor,{skillId,expectedRevision,action,reason,commandKey}){
-  if(!bounded(reason,1000)||!Number.isInteger(expectedRevision)||expectedRevision<1||!['approve','review','obsolete'].includes(action))throw Error('INVALID_TRANSITION');
-  const key=keyOf(actor,commandKey),hash=await digest({action,skillId,expectedRevision,reason}),replay=await versionReplay(actor,key,hash);if(replay)return replay;
+ async function transition(actor,{skillId,expectedRevision,action,reason,commandKey,targetRevision=null}){
+  if(!bounded(reason,1000)||!Number.isInteger(expectedRevision)||expectedRevision<1||!['approve','review','obsolete','rollback'].includes(action))throw Error('INVALID_TRANSITION');
+  const key=keyOf(actor,commandKey),hash=await digest({action,skillId,expectedRevision,reason,targetRevision}),replay=await versionReplay(actor,key,hash);if(replay)return replay;
   const row=await current(actor,skillId);
   if(row.revision!==expectedRevision)throw Error('REVISION_CONFLICT');
-  const report=JSON.parse(row.report_json);
+  let source=row;const report=JSON.parse(row.report_json);
   let state,approvedBy=row.approved_by;
   if(action==='approve'){
    if(row.state!=='validated'||!row.model_json||report.synthetic!==false||report.ambiguous||report.level!=='validated'||report.validationIds.length<2||row.created_by===actor.userId)throw Error('APPROVAL_EVIDENCE_REQUIRED');
@@ -56,14 +56,19 @@ export function makeCommercialLearningRepository({db,sourceResolver,receiptResol
   }else if(action==='review'){
    if(!['validated','automated'].includes(row.state))throw Error('INVALID_STATE');
    state='in_review';
+  }else if(action==='rollback'){
+   if(!Number.isInteger(targetRevision)||targetRevision<1||targetRevision>=row.revision)throw Error('INVALID_ROLLBACK_TARGET');
+   source=await get('SELECT * FROM commercial_skill_versions_v114 WHERE tenant_id=? AND skill_id=? AND revision=?',actor.orgId,skillId,targetRevision);
+   if(!source||source.scope_json!==row.scope_json||source.kind!==row.kind)throw Error('INVALID_ROLLBACK_TARGET');
+   state='in_review';approvedBy=null;
   }else{if(row.state==='obsolete')throw Error('INVALID_STATE');state='obsolete'}
   const next=row.revision+1,at=stamp();
   // NOT NULL revision plus guarded scalar lookup make stale/concurrent transitions abort the whole batch.
   // Do not approve overlapping automated intervals of the exact same scope/kind.
   const guard=state==='automated'?` AND NOT EXISTS(SELECT 1 FROM commercial_skill_heads_v114 h2 JOIN commercial_skill_versions_v114 v2 ON v2.tenant_id=h2.tenant_id AND v2.skill_id=h2.skill_id AND v2.revision=h2.current_revision WHERE v2.tenant_id=h.tenant_id AND v2.skill_id<>h.skill_id AND v2.scope_json=? AND v2.kind=? AND v2.state='automated' AND (v2.valid_to IS NULL OR v2.valid_to>?) AND (? IS NULL OR v2.valid_from<?))`:'';
   const args=[actor.orgId,skillId,expectedRevision,...(state==='automated'?[row.scope_json,row.kind,row.valid_from,row.valid_to,row.valid_to]:[])];
-  const statement=cmd(`INSERT INTO commercial_skill_versions_v114(tenant_id,skill_id,revision,scope_json,kind,state,valid_from,valid_to,model_json,report_json,engine_version,created_by,approved_by,created_at,reason,command_key,request_hash,prior_revision) VALUES(?,?,(SELECT h.current_revision+1 FROM commercial_skill_heads_v114 h WHERE h.tenant_id=? AND h.skill_id=? AND h.current_revision=?${guard}),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,actor.orgId,skillId,...args,row.scope_json,row.kind,state,row.valid_from,row.valid_to,row.model_json,row.report_json,row.engine_version,actor.userId,approvedBy,at,reason,key,hash,expectedRevision);
-  try{await db.batch([statement,cmd('UPDATE commercial_skill_heads_v114 SET current_revision=? WHERE tenant_id=? AND skill_id=? AND current_revision=?',next,actor.orgId,skillId,expectedRevision),cmd('INSERT INTO commercial_skill_evidence_v114(tenant_id,skill_id,revision,document_ref,document_identity,source_hash,usage) SELECT tenant_id,skill_id,?,document_ref,document_identity,source_hash,usage FROM commercial_skill_evidence_v114 WHERE tenant_id=? AND skill_id=? AND revision=?',next,actor.orgId,skillId,expectedRevision)])}
+  const statement=cmd(`INSERT INTO commercial_skill_versions_v114(tenant_id,skill_id,revision,scope_json,kind,state,valid_from,valid_to,model_json,report_json,engine_version,created_by,approved_by,created_at,reason,command_key,request_hash,prior_revision) VALUES(?,?,(SELECT h.current_revision+1 FROM commercial_skill_heads_v114 h WHERE h.tenant_id=? AND h.skill_id=? AND h.current_revision=?${guard}),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,actor.orgId,skillId,...args,row.scope_json,row.kind,state,source.valid_from,source.valid_to,source.model_json,source.report_json,source.engine_version,actor.userId,approvedBy,at,action==='rollback'?'rollback from v'+source.revision+': '+reason:reason,key,hash,expectedRevision);
+  try{await db.batch([statement,cmd('UPDATE commercial_skill_heads_v114 SET current_revision=? WHERE tenant_id=? AND skill_id=? AND current_revision=?',next,actor.orgId,skillId,expectedRevision),cmd('INSERT INTO commercial_skill_evidence_v114(tenant_id,skill_id,revision,document_ref,document_identity,source_hash,usage) SELECT tenant_id,skill_id,?,document_ref,document_identity,source_hash,usage FROM commercial_skill_evidence_v114 WHERE tenant_id=? AND skill_id=? AND revision=?',next,actor.orgId,skillId,source.revision)])}
   catch(e){const again=await versionReplay(actor,key,hash);if(again)return again;throw Error('REVISION_OR_SCOPE_CONFLICT',{cause:e})}
   return decode(await current(actor,skillId));
  }
@@ -86,5 +91,6 @@ export function makeCommercialLearningRepository({db,sourceResolver,receiptResol
   catch(e){const prior=await replay();if(prior)return prior;throw e}
   return {id,...observation};
  }
- return {propose,transition,list,recordObservation};
+ async function getVersion(actor,skillId,revision){if(!Number.isInteger(revision)||revision<1)throw Error('INVALID_REVISION');const row=await get('SELECT * FROM commercial_skill_versions_v114 WHERE tenant_id=? AND skill_id=? AND revision=?',actor.orgId,skillId,revision);if(!row)throw Error('SKILL_NOT_FOUND');assertScope(actor,JSON.parse(row.scope_json),true);return decode(row)}
+ return {propose,transition,list,getVersion,recordObservation};
 }
