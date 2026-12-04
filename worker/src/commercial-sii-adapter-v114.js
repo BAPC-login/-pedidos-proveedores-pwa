@@ -10,7 +10,7 @@ const taxMap=(iva,list)=>{
  for(const row of list){if(typeof row.code!=='string'||!Number.isSafeInteger(row.amount)||row.amount<0)throw Error('INVALID_SII_TAX');const key='SII:'+row.code;t[key]=(t[key]||0)+row.amount}
  return t;
 };
-export function projectSupplierTaxDocumentV1({document:d,scope,sourceHash,sourceDocumentRef,classifications,authority}){
+export function projectSupplierTaxDocumentV1({document:d,scope,sourceHash,sourceDocumentRef,classifications,authority,verifiedOrderLinkage}){
  if(authority!=='trusted_sii_owner')throw Error('SII_OWNER_REQUIRED');
  if(!d||d.version!==1||d.invoice_source!=='SII'||d.invoice_ai_ingestion!==false||!d.sii_identity||!d.sync_metadata)throw Error('INVALID_SII_CONTRACT');
  if(rut(d.issuer_rut)!==rut(scope.supplierRut)||rut(d.receiver_rut)!==rut(scope.buyerRut)||rut(d.issuer_rut)!==rut(d.sii_identity.issuer_rut)||rut(d.receiver_rut)!==rut(d.sii_identity.receiver_rut)||d.document_type!==d.sii_identity.document_type||d.folio!==d.sii_identity.folio)throw Error('SII_SCOPE_MISMATCH');
@@ -23,14 +23,14 @@ export function projectSupplierTaxDocumentV1({document:d,scope,sourceHash,source
   const netClp=l.net_amount+l.exempt_amount,taxes=taxMap(l.iva_amount,l.specific_taxes);
   if(['freight','surcharge'].includes(c.kind)){
    // This is a reclassification of a fiscal line; do not add the charge twice.
-   charges.push({id:l.id,kind:c.kind,netClp,taxes,uniformTaxVerified:c.uniformTaxVerified===true,sourceLineId:l.id,explicitShares:c.explicitShares});
+   charges.push({id:l.id,kind:c.kind,netClp,taxes,uniformTaxVerified:c.uniformTaxVerified===true,bonusAllocationVerified:c.bonusAllocationVerified===true,sourceLineId:l.id,explicitShares:c.explicitShares});
    continue;
   }
   if(!['merchandise','service'].includes(c.kind)||c.conversionVerified!==true||!(c.unitsPerPackage>0))throw Error('UNVERIFIED_LINE_CLASSIFICATION');
   lines.push({id:l.id,kind:c.kind,sku:c.sku,format:c.format,category:c.category,logisticsGroup:c.logisticsGroup,packages:l.quantity,unitsPerPackage:c.unitsPerPackage,boxCount:c.boxCount,boxCountVerified:c.boxCountVerified===true,weightPerUnit:c.weightPerUnit,weightVerified:c.weightVerified===true,volumePerUnit:c.volumePerUnit,volumeVerified:c.volumeVerified===true,bonus:c.bonus===true,netClp,taxes,taxableNetClp:l.net_amount,exemptNetClp:l.exempt_amount,observedGross:c.observedGross});
  }
  if(![d.net_amount,d.exempt_amount,d.total_amount].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error('INVALID_SII_TOTAL');
- const result={version:1,currency:'CLP',documentId:JSON.stringify([rut(d.issuer_rut),rut(d.receiver_rut),d.document_type,d.folio]),documentType:d.document_type,issueDate:d.issue_date,sourceHash,sourceDocumentRef,source:'SII',scope:{...scope,supplierRut:rut(scope.supplierRut),buyerRut:rut(scope.buyerRut)},declared:{netClp:d.net_amount+d.exempt_amount,taxes:taxMap(d.iva_amount,d.specific_taxes),totalClp:d.total_amount},lines,charges};
+ const result={version:1,currency:'CLP',documentId:JSON.stringify([rut(d.issuer_rut),rut(d.receiver_rut),d.document_type,d.folio]),documentType:d.document_type,issueDate:d.issue_date,sourceHash,sourceDocumentRef,source:'SII',purchaseOrderCount:verifiedOrderLinkage?.orderCount,orderCountVerified:verifiedOrderLinkage?.verified===true,scope:{...scope,supplierRut:rut(scope.supplierRut),buyerRut:rut(scope.buyerRut)},declared:{netClp:d.net_amount+d.exempt_amount,taxes:taxMap(d.iva_amount,d.specific_taxes),totalClp:d.total_amount},lines,charges};
  validateCommercialDocument(result);
  return {document:result,integrity:checkDocument(result)};
 }
