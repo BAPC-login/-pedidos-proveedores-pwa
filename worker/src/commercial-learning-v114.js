@@ -53,7 +53,8 @@ const eligible=d=>d.lines.filter(l=>l.kind==='merchandise'&&!l.bonus);
 const getCharge=(d,id)=>d.charges.find(c=>c.id===id);
 function basis(l,key){
  if(key==='equal')return 1;
- if(key==='boxes')return l.packages;
+ if(key==='quantity')return l.packages;
+ if(key==='boxes')return l.boxCountVerified===true&&positive(l.boxCount)?l.boxCount:null;
  if(key==='units')return units(l);
  if(key==='net')return l.netClp;
  if(key==='weight')return l.weightVerified===true&&positive(l.weightPerUnit)?l.weightPerUnit*units(l):null;
@@ -61,7 +62,7 @@ function basis(l,key){
  return null;
 }
 function group(l,key){if(key==='format')return label(l.format)?l.format:null;if(key==='sku')return label(l.sku)?l.sku:null;if(key==='category')return label(l.category)?l.category:null;if(key==='logistics')return label(l.logisticsGroup)?l.logisticsGroup:null;return null}
-const weightKeys=['equal','boxes','units','net','weight','volume'];
+const weightKeys=['equal','quantity','boxes','units','net','weight','volume'];
 const groupKeys=['format','sku','category','logistics'];
 const rate=x=>finite(x)&&x>=0&&x<=1e12;
 export function predictNet(d,c,model){
@@ -76,10 +77,10 @@ export function predictNet(d,c,model){
   if(!rate(total)||weights.some(x=>!finite(x)||x<0)||!sum(weights))return null;
   raw=weights.map(x=>total*x/sum(weights));
  }else if(model.type==='fixed_rate'){
-  if(!['boxes','units'].includes(model.basis)||!rate(model.rate))return null;
+  if(!['quantity','boxes','units'].includes(model.basis)||!rate(model.rate))return null;
   raw=lines.map(l=>basis(l,model.basis)*model.rate);
  }else if(model.type==='group_rate'){
-  if(!groupKeys.includes(model.group)||!['boxes','units'].includes(model.basis)||!model.rates)return null;
+  if(!groupKeys.includes(model.group)||!['quantity','boxes','units'].includes(model.basis)||!model.rates)return null;
   raw=lines.map(l=>{const k=group(l,model.group);return k&&Object.hasOwn(model.rates,k)&&rate(model.rates[k])?basis(l,model.basis)*model.rates[k]:NaN});
  }else if(model.type==='order_plus_unit'){
   if(!rate(model.base)||!rate(model.rate))return null;
@@ -98,8 +99,8 @@ function fullCharge(d,c,model){
  const p=predictNet(d,c,model);if(!p?.values)return null;
  const lines=eligible(d);
  // Proportional tax split is permitted only when the owner explicitly verified uniform tax treatment.
- if(taxSum(c.taxes)>0&&!c.explicitShares&&c.uniformTaxVerified!==true)return null;
- const splits=Object.entries(c.taxes).map(([code,total])=>[code,integerCostShares(total,p.values)]);
+ if(taxSum(c.taxes)>0&&!c.explicitShares&&(c.uniformTaxVerified!==true||!c.netClp))return null;
+ const splits=c.explicitShares?[]:Object.entries(c.taxes).map(([code,total])=>[code,integerCostShares(total,p.values)]);
  return new Map(lines.map((l,i)=>[l.id,c.explicitShares?{netClp:p.values[i],taxes:c.explicitShares[l.id]?.taxes||{}}:{netClp:p.values[i],taxes:Object.fromEntries(splits.map(([code,v])=>[code,v[i]]))}]));
 }
 export function reconstructCosts(d,models={}){
@@ -124,7 +125,7 @@ export function reconstructCosts(d,models={}){
 export function inverseCharge(d,c,l){
  const direct=c.explicitShares?.[l.id];
  if(c.explicitShares)return {value:direct?.netClp||0,tolerance:0,origin:'explicit'};
- const o=l.observedGross;if(!o||o.origin==='reviewed_correction'||!c.netClp||c.uniformTaxVerified!==true)return null;
+ const o=l.observedGross;if(!o||(o.origin==='reviewed_correction'&&(o.reviewApproved!==true||o.reason!==c.kind||!label(o.independentEvidenceId)))||!c.netClp||c.uniformTaxVerified!==true)return null;
  let base=l.netClp+taxSum(l.taxes);
  for(const other of d.charges.filter(x=>x.id!==c.id)){
   if(!other.explicitShares&&(other.netClp||taxSum(other.taxes)))return null;
@@ -171,7 +172,8 @@ export function learnCommercialModels(input,kind='freight'){
    models.push({version:1,type:'fixed_order',basis:key,rate:median(train.map(e=>e.c.netClp)),complexity:2});
   }
  }
- for(const key of ['boxes','units']){
+ for(const key of ['quantity','boxes','units']){
+  if(!train.every(e=>e.lines.every(l=>positive(basis(l,key)))))continue;
   models.push({version:1,type:'fixed_rate',basis:key,rate:median(train.map(e=>e.c.netClp/sum(e.lines.map(l=>basis(l,key))))),complexity:1});
   for(const g of groupKeys){
    const map=new Map();
