@@ -1,0 +1,31 @@
+name: Commercial learning candidate (synthetic only)
+on:
+  push:
+    branches: [feat/commercial-learning-v114]
+permissions:
+  contents: read
+concurrency:
+  group: commercial-learning-v114
+  cancel-in-progress: true
+jobs:
+  commercial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: '22'}
+      - run: node --test professional/tests/commercial-learning-v114.test.mjs
+      - run: node --check professional/web/commercial-learning-ui-v114.js
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: professional
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: '22'}
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run verify
