@@ -326,7 +326,7 @@ test('1000 deterministic partitions conserve every fiscal peso across two orders
  }
 });
 
-import {planOrderInvoiceMatchV114,planReceiptShortfallV114} from '../../worker/src/commercial-order-match-v114.js';
+import {planOrderInvoiceMatchV114,planReceiptShortfallV114,planShortfallSettlementV114} from '../../worker/src/commercial-order-match-v114.js';
 import {normalizeSellerPhone,sellerWhatsAppDraft,buildSellerOrderMessage} from '../web/order-seller-share-v114.js';
 test('deterministic XML/order matching respects explicit folios, same-RUT locations and cost centers',()=>{
  const common={tenantId:'t',buyerRut:'76.000.000-K',supplierRut:'77.000.000-7'};
@@ -366,4 +366,18 @@ test('seller sharing uses configured phone and external-safe order text, never p
  assert.throws(()=>sellerWhatsAppDraft(order,''),/teléfono válido/);
  assert.throws(()=>buildSellerOrderMessage({...order,status:'draft'}),/emitido/);
  const long=sellerWhatsAppDraft({...order,items:Array.from({length:300},()=>order.items[0])},'912345678');assert.equal(long.mode,'attach_pdf_manually');
+});
+
+test('shortfall follow-up closes only with verified matching delivery or linked credit note and prevents over-settlement',()=>{
+ const c={id:'pending',tenantId:'t',orderId:'o',orderLineId:'l',revision:2,state:'awaiting_delivery',outstandingPhysicalUnits:12,settlementIds:[]};
+ const e={id:'ev',tenantId:'t',orderId:'o',orderLineId:'l',kind:'receipt',receiptId:'r',physicalUnits:5,verified:true};
+ const a=planShortfallSettlementV114({commitment:c,evidence:e,expectedRevision:2});assert.equal(a.outstandingPhysicalUnits,7);assert.equal(a.state,'awaiting_delivery');
+ const b=planShortfallSettlementV114({commitment:{...c,revision:3,outstandingPhysicalUnits:7,settlementIds:['ev']},evidence:{...e,id:'ev2',receiptId:'r2',physicalUnits:7},expectedRevision:3});assert.equal(b.state,'resolved');
+ assert.throws(()=>planShortfallSettlementV114({commitment:c,evidence:e,expectedRevision:1}),/REVISION/);
+ assert.throws(()=>planShortfallSettlementV114({commitment:c,evidence:{...e,physicalUnits:13},expectedRevision:2}),/EXCEEDS/);
+ const credit={...c,state:'awaiting_credit_note',originalInvoiceId:'i'};
+ const note={...e,kind:'credit_note',documentType:'61',creditDocumentId:'nc',originalInvoiceId:'i',fiscalAllocationVerified:true,physicalUnits:12};
+ assert.equal(planShortfallSettlementV114({commitment:credit,evidence:note,expectedRevision:2}).state,'resolved');
+ assert.throws(()=>planShortfallSettlementV114({commitment:credit,evidence:{...note,originalInvoiceId:'different'},expectedRevision:2}),/REFERENCED/);
+ assert.throws(()=>planShortfallSettlementV114({commitment:{...c,settlementIds:['ev']},evidence:e,expectedRevision:2}),/ALREADY_APPLIED/);
 });
