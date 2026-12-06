@@ -15,7 +15,7 @@ assert.equal(health.developmentEnvironment,true);
 for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit'],[chromium,{viewport:{width:1440,height:900}},'desktop Chromium']]){
   const browser=await engine.launch({headless:true});
   try{
-    const context=await browser.newContext(options);
+    const context=await browser.newContext({...options,...(process.env.NUVASTO_LOCAL_ONLY==='1'?{serviceWorkers:'block'}:{})});
     const page=await context.newPage();
     const faults=[],apiFaults=[],trace=[];
     page.on('framenavigated',frame=>{if(frame===page.mainFrame())trace.push({event:'navigation',path:new URL(frame.url()).pathname})});
@@ -67,9 +67,11 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.locator('#v32CatalogSearch').fill('');
     await page.locator('[data-v32-view="matrix"]').click();await page.locator('.v32-matrix').waitFor({state:'visible'});
     if(process.env.NUVASTO_LOCAL_ONLY==='1'){
-      const route='**/api/catalog/matrix';
+      const route='**/api/catalog/matrix*';
+      let fixtureRequests=0;
+      await page.evaluate(()=>sessionStorage.removeItem('nuvasto:v32:filters:catalog'));
       await page.route(route,async interception=>{
-        const response=await interception.fetch(),payload=await response.json();
+        const response=await interception.fetch(),payload=await response.json();fixtureRequests++;
         const product=payload.products[0],supplier=payload.suppliers[0];
         assert.ok(product&&supplier);
         payload.products=[...payload.products,...Array.from({length:80},(_,i)=>({...product,id:'synthetic-scroll-'+i,name:'QA scroll '+String(i).padStart(3,'0')}))];
@@ -78,6 +80,8 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       });
       await page.evaluate(async()=>{const {renderCatalogV32}=await import('/app-catalog.js');await renderCatalogV32()});
       await page.locator('.v81-matrix-scroll').waitFor({state:'visible'});
+      assert.ok(fixtureRequests>0,'synthetic catalog interception must execute');
+      await page.waitForFunction(()=>document.querySelectorAll('.v32-matrix tbody tr').length>=32);
       const before=await page.locator('.v32-matrix tbody tr').count();
       assert.ok(before>=32);
       const scroll=await page.locator('.v81-matrix-scroll').evaluate(el=>{el.scrollLeft=400;return{left:el.scrollLeft,width:el.clientWidth,total:el.scrollWidth}});
