@@ -29,7 +29,7 @@ async function metadata(env,actor,scope){
   const scoped=scope&&scope.length?scope:['__none__'],locationWhere=scope?` AND id IN (${placeholders(scoped)})`:'',centerWhere=scope?` AND location_id IN (${placeholders(scoped)})`:'';
   const locationParams=[actor.orgId,...(scope?scoped:[])],centerParams=[actor.orgId,...(scope?scoped:[])];
   const[suppliersResult,locationsResult,centersResult,categoriesResult,brandsResult]=await Promise.all([
-    env.DB.prepare('SELECT id,name FROM suppliers WHERE org_id=? AND active=1 ORDER BY name COLLATE NOCASE').bind(actor.orgId).all(),
+    env.DB.prepare('SELECT id,name,phone FROM suppliers WHERE org_id=? AND active=1 ORDER BY name COLLATE NOCASE').bind(actor.orgId).all(),
     env.DB.prepare(`SELECT id,name FROM locations WHERE org_id=? AND active=1${locationWhere} ORDER BY name COLLATE NOCASE`).bind(...locationParams).all(),
     env.DB.prepare(`SELECT id,name FROM cost_centers WHERE org_id=? AND active=1${centerWhere} ORDER BY name COLLATE NOCASE`).bind(...centerParams).all(),
     env.DB.prepare("SELECT id,name FROM categories WHERE org_id=? AND active=1 AND source='user' ORDER BY name COLLATE NOCASE").bind(actor.orgId).all(),
