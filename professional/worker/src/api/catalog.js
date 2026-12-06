@@ -1,4 +1,5 @@
 import {readCatalog} from './catalog-read-v111.js';
+import {normalizeSupplierOrderPolicy,readSupplierOrderPolicy} from '../../../../worker/src/supplier-order-policy-v114.js';
 import {
   HttpError,
   ROLES,
@@ -128,6 +129,10 @@ export async function createLocation(request, env, actor) {
   return {id, name, code, timezone, active: true};
 }
 
+function supplierOrderPolicyInput(input){
+  if(input===undefined)return null;
+  try{return normalizeSupplierOrderPolicy(input)}catch{throw new HttpError(400,'Canal, dirección de portal o días de despacho inválidos','invalid_supplier_order_policy')}
+}
 export async function listSuppliers(env, actor, url) {
   const query = String(url.searchParams.get('q') || '').trim();
   const activeOnly = url.searchParams.get('active') !== 'all';
@@ -154,6 +159,7 @@ export async function listSuppliers(env, actor, url) {
     phone: supplier.phone,
     contactName: supplier.contact_name,
     leadDays: Number(supplier.lead_days || 0),
+    orderPolicy: readSupplierOrderPolicy(supplier.settings_json,supplier.phone),
     cutoffTime: supplier.cutoff_time,
     minimumOrder: Number(supplier.minimum_order || 0),
     paymentTerms: supplier.payment_terms,
@@ -169,6 +175,7 @@ export async function createSupplier(request, env, actor) {
   const body = await readJson(request);
   const id = uuid();
   const name = requireText(body.name, 'Nombre del proveedor', {max: 160});
+  const orderPolicy=supplierOrderPolicyInput(body.orderPolicy);
   const data = {
     legalName: optionalText(body.legalName, {max: 180}),
     rut: body.rut ? normalizeRut(body.rut) : '',
@@ -182,11 +189,11 @@ export async function createSupplier(request, env, actor) {
   };
   await env.DB.prepare(`
     INSERT INTO suppliers
-      (id, org_id, name, legal_name, rut, email, phone, contact_name, lead_days, cutoff_time, minimum_order, payment_terms, active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-  `).bind(id, actor.orgId, name, data.legalName, data.rut, data.email, data.phone, data.contactName, data.leadDays, data.cutoffTime, data.minimumOrder, data.paymentTerms, nowIso(), nowIso()).run();
+      (id, org_id, name, legal_name, rut, email, phone, contact_name, lead_days, cutoff_time, minimum_order, payment_terms, active, created_at, updated_at, settings_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+  `).bind(id, actor.orgId, name, data.legalName, data.rut, data.email, data.phone, data.contactName, data.leadDays, data.cutoffTime, data.minimumOrder, data.paymentTerms, nowIso(), nowIso(), JSON.stringify(orderPolicy?{orderPolicy}:{})).run();
   await writeAudit(env, actor, request, 'supplier.create', 'supplier', id, {name, rut: data.rut});
-  return {id, name, ...data, active: true};
+  return {id, name, ...data, orderPolicy:orderPolicy||readSupplierOrderPolicy(null,data.phone), active: true};
 }
 
 export async function updateSupplier(request, env, actor, supplierId) {
@@ -194,6 +201,7 @@ export async function updateSupplier(request, env, actor, supplierId) {
   const current = await env.DB.prepare('SELECT * FROM suppliers WHERE id = ? AND org_id = ?').bind(supplierId, actor.orgId).first();
   if (!current) throw new HttpError(404, 'Proveedor no encontrado', 'not_found');
   const body = await readJson(request);
+  const orderPolicy=supplierOrderPolicyInput(body.orderPolicy);
   const next = {
     name: body.name === undefined ? current.name : requireText(body.name, 'Nombre', {max: 160}),
     legalName: body.legalName === undefined ? current.legal_name : optionalText(body.legalName, {max: 180}),
@@ -209,11 +217,12 @@ export async function updateSupplier(request, env, actor, supplierId) {
   };
   await env.DB.prepare(`
     UPDATE suppliers SET name = ?, legal_name = ?, rut = ?, email = ?, phone = ?, contact_name = ?,
-      lead_days = ?, cutoff_time = ?, minimum_order = ?, payment_terms = ?, active = ?, updated_at = ?
+      lead_days = ?, cutoff_time = ?, minimum_order = ?, payment_terms = ?, active = ?, updated_at = ?,
+      settings_json = CASE WHEN ? IS NULL THEN settings_json ELSE json_set(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.orderPolicy',json(?)) END
     WHERE id = ? AND org_id = ?
-  `).bind(next.name, next.legalName, next.rut, next.email, next.phone, next.contactName, next.leadDays, next.cutoffTime, next.minimumOrder, next.paymentTerms, next.active, nowIso(), supplierId, actor.orgId).run();
+  `).bind(next.name, next.legalName, next.rut, next.email, next.phone, next.contactName, next.leadDays, next.cutoffTime, next.minimumOrder, next.paymentTerms, next.active, nowIso(), orderPolicy?JSON.stringify(orderPolicy):null,orderPolicy?JSON.stringify(orderPolicy):null,supplierId, actor.orgId).run();
   await writeAudit(env, actor, request, 'supplier.update', 'supplier', supplierId, {active: Boolean(next.active)});
-  return {id: supplierId, ...next, active: Boolean(next.active)};
+  return {id: supplierId, ...next, orderPolicy:orderPolicy||readSupplierOrderPolicy(current.settings_json,next.phone),active: Boolean(next.active)};
 }
 
 export async function listCategories(env, actor) {
