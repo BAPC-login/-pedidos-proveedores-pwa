@@ -35,8 +35,67 @@ export function summarizeCommercialPage(skills){
  const counts={};for(const s of skills)counts[s.state]=(counts[s.state]||0)+1;
  return {scope:'loaded_page_only',total:skills.length,counts,providers:new Set(skills.map(s=>s.scope.supplierRut)).size};
 }
-export function renderCommercialAdmin(skills){
+export function renderCommercialAdmin(skills,{allowedActions={},metrics=null}={}){
  const stats=summarizeCommercialPage(skills);
- return `<section class="v114-admin"><h2>Reglas y aprendizaje comercial</h2><p>Resumen de la página cargada; no representa el total del tenant.</p><div class="v114-quantity"><span>Reglas: ${stats.total}</span><span>Automatizadas: ${stats.counts.automated||0}</span><span>En revisión: ${stats.counts.in_review||0}</span><span>Proveedores: ${stats.providers}</span></div>
- ${skills.map(s=>`<article class="v114-cost"><details><summary><strong>${esc(s.scope.supplierRut)}</strong> · ${esc(reasons[s.kind]||s.kind)} · v${esc(s.version)} · ${esc(states[s.state]||s.state)}</summary><dl><dt>Vigencia</dt><dd>${esc(s.validFrom)} – ${esc(s.validTo||'Sin expiración')}</dd><dt>Evidencia entrenamiento / validación</dt><dd>${esc(s.report.trainingIds?.length??0)} / ${esc(s.report.validationIds?.length??0)}</dd><dt>Modelo</dt><dd>${esc(s.model?JSON.stringify(s.model):'Sin selección única')}</dd><dt>Ambigüedad</dt><dd>${s.report.ambiguous?'Sí':'No'}</dd><dt>Aprobación</dt><dd>${esc(s.approvedBy||'Pendiente')}</dd><dt>Origen</dt><dd>${s.report.synthetic?'Fixture sintético':'Evidencia declarada por servicio autorizado'}</dd></dl><h4>Modelos evaluados</h4><ul>${(s.report.candidates||[]).map(c=>'<li>'+esc(c.model.type+' / '+(c.model.basis||c.model.group||''))+' · MAE validación: '+(Number.isFinite(c.validation.maeClp)?money(c.validation.maeClp):'No disponible')+'</li>').join('')}</ul></details></article>`).join('')||'<p>No hay reglas en esta página.</p>'}</section>`;
+ return `<section class="v114-admin"><h2>Reglas y aprendizaje comercial</h2><p>Resumen de la página cargada; no representa el total del tenant.</p><div class="v114-quantity"><span>Reglas: ${stats.total}</span><span>Automatizadas: ${stats.counts.automated||0}</span><span>En revisión: ${stats.counts.in_review||0}</span><span>Proveedores: ${stats.providers}</span></div>${metrics?renderCommercialMetricPanel(metrics):''}
+ ${skills.map(s=>`<article class="v114-cost"><details><summary><strong>${esc(s.scope.supplierRut)}</strong> · ${esc(reasons[s.kind]||s.kind)} · v${esc(s.version)} · ${esc(states[s.state]||s.state)}</summary><dl><dt>Vigencia</dt><dd>${esc(s.validFrom)} – ${esc(s.validTo||'Sin expiración')}</dd><dt>Evidencia entrenamiento / validación</dt><dd>${esc(s.report.trainingIds?.length??0)} / ${esc(s.report.validationIds?.length??0)}</dd><dt>Modelo</dt><dd>${esc(s.model?JSON.stringify(s.model):'Sin selección única')}</dd><dt>Ambigüedad</dt><dd>${s.report.ambiguous?'Sí':'No'}</dd><dt>Aprobación</dt><dd>${esc(s.approvedBy||'Pendiente')}</dd><dt>Origen</dt><dd>${s.report.synthetic?'Fixture sintético':'Evidencia declarada por servicio autorizado'}</dd></dl><h4>Modelos evaluados</h4><ul>${(s.report.candidates||[]).map(c=>'<li>'+esc(c.model.type+' / '+(c.model.basis||c.model.group||''))+' · MAE validación: '+(Number.isFinite(c.validation.maeClp)?money(c.validation.maeClp):'No disponible')+'</li>').join('')}</ul>${renderCommercialActions(s,Object.hasOwn(allowedActions,s.id)?allowedActions[s.id]:[])}</details></article>`).join('')||'<p>No hay reglas en esta página.</p>'}</section>`;
+}
+
+const transitionNames={approve:'Aprobar automatización',review:'Enviar a revisión',obsolete:'Desactivar regla',rollback:'Revisar versión anterior'};
+const metricNames={providersLearned:'Proveedores con modelos validados',providersPending:'Proveedores pendientes',skillsActive:'Skills automatizadas',skillsInReview:'Skills en revisión',documentsAutomatic:'Documentos conciliados automáticamente',documentsHumanReview:'Documentos que requieren revisión',corrections:'Correcciones de costo',tariffChanges:'Posibles cambios de tarifa'};
+const labelId=x=>typeof x==='string'&&x.length>0&&x.length<=200;
+function availableTransitions(skill,allowed){
+ if(!Array.isArray(allowed))return [];
+ return [...new Set(allowed)].filter(a=>Object.hasOwn(transitionNames,a)&&(
+  a==='approve'?skill.state==='validated'&&skill.report?.synthetic===false:
+  a==='review'?['validated','automated'].includes(skill.state):
+  a==='obsolete'?skill.state!=='obsolete':
+  Number.isSafeInteger(skill.version)&&skill.version>1));
+}
+function renderCommercialActions(skill,allowed){
+ const actions=availableTransitions(skill,allowed);
+ if(!actions.length)return '';
+ return '<form data-commercial-transition="'+esc(skill.id)+'"><label>Acción<select name="action" required>'+actions.map(a=>'<option value="'+esc(a)+'">'+esc(transitionNames[a])+'</option>').join('')+'</select></label><label>Motivo<input name="reason" required maxlength="1000"></label><label>Versión anterior (solo rollback)<input name="targetRevision" type="number" min="1" max="'+esc(Math.max(1,skill.version-1))+'" step="1"></label><button type="submit">Enviar solicitud</button><output data-transition-status aria-live="polite"></output></form>';
+}
+export function buildCommercialTransitionRequestV114({skill,allowed,action,reason,targetRevision,commandKey}){
+ if(!skill||!labelId(skill.id)||!Number.isSafeInteger(skill.version)||skill.version<1||!availableTransitions(skill,allowed).includes(action)||typeof reason!=='string'||!reason.trim()||reason.length>1000||typeof commandKey!=='string'||!commandKey.trim()||commandKey.length>100)throw Error('Solicitud de revisión inválida');
+ if(action==='rollback'&&(!Number.isSafeInteger(targetRevision)||targetRevision<1||targetRevision>=skill.version))throw Error('Selecciona una versión anterior válida');
+ return {skillId:skill.id,expectedRevision:skill.version,action,reason:reason.trim(),targetRevision:action==='rollback'?targetRevision:null,commandKey};
+}
+export function renderCommercialMetricPanel(metrics){
+ if(metrics?.coverage!=='authorized_input_window_only')throw Error('Cobertura de indicadores no identificada');
+ const percent=x=>Number.isFinite(x)?(x*100).toFixed(1)+'%':'Sin evidencia';
+ const ms=x=>Number.isFinite(x)?x.toFixed(2)+' ms':'Sin evidencia';
+ return '<section aria-label="Indicadores de aprendizaje"><p>Ventana de datos autorizados; no necesariamente representa todos los registros.</p><div class="v114-quantity">'+Object.entries(metricNames).map(([k,v])=>'<button type="button" data-commercial-metric="'+esc(k)+'" '+(!metrics[k]?.count?'disabled':'')+'>'+esc(v)+': '+esc(metrics[k]?.count??0)+'</button>').join('')+'</div><dl><dt>Tasa de corrección</dt><dd>'+esc(percent(metrics.correctionRate))+'</dd><dt>Error absoluto medio validado</dt><dd>'+esc(money(metrics.validatedMaeClp))+'</dd><dt>Tiempo p95</dt><dd>'+esc(ms(metrics.processing?.p95Ms))+'</dd><dt>Ahorro manual</dt><dd>Sin medición suficiente</dd></dl></section>';
+}
+// UI permission hints are never authorization. Host callbacks must use authenticated
+// domain commands, verify the current revision, and reload the authoritative read model.
+export function bindCommercialAdmin(root,{skills,allowedActions={},metrics,onTransition,onDrilldown}){
+ const byId=new Map(skills.map(s=>[s.id,s])),cleanups=[];
+ for(const form of root.querySelectorAll('[data-commercial-transition]')){
+  const skill=byId.get(form.dataset.commercialTransition),allowed=skill&&Object.hasOwn(allowedActions,skill.id)?allowedActions[skill.id]:[];
+  if(!skill||typeof onTransition!=='function')throw Error('Missing commercial transition host');
+  const button=form.querySelector('button[type=submit]'),status=form.querySelector('[data-transition-status]');
+  let lastSignature=null,lastKey=null,busy=false;
+  const submit=async e=>{
+   e.preventDefault();if(busy)return;busy=true;button.disabled=true;
+   try{
+    const action=form.elements.action.value,reason=form.elements.reason.value,targetRevision=Number(form.elements.targetRevision.value);
+    const signature=JSON.stringify([skill.id,skill.version,action,reason,targetRevision]);
+    if(lastSignature!==signature){lastSignature=signature;lastKey=crypto.randomUUID()}
+    const request=buildCommercialTransitionRequestV114({skill,allowed,action,reason,targetRevision,commandKey:lastKey});
+    await onTransition(request);
+    status.textContent='Solicitud procesada. Actualiza la regla antes de otra modificación.';
+    // Keep the stale version disabled after success until the host reloads the panel.
+    return;
+   }catch(error){status.textContent=error instanceof Error?error.message:'No se pudo procesar la solicitud';busy=false;button.disabled=false}
+  };
+  form.addEventListener('submit',submit);cleanups.push(()=>form.removeEventListener('submit',submit));
+ }
+ for(const button of root.querySelectorAll('[data-commercial-metric]')){
+  const key=button.dataset.commercialMetric;
+  const click=()=>{if(Object.hasOwn(metricNames,key)&&typeof onDrilldown==='function'&&Array.isArray(metrics?.[key]?.ids))onDrilldown({metric:key,ids:[...metrics[key].ids]})};
+  button.addEventListener('click',click);cleanups.push(()=>button.removeEventListener('click',click));
+ }
+ return ()=>cleanups.forEach(fn=>fn());
 }
