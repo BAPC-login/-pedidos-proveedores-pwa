@@ -49,6 +49,7 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       for(const theme of ['dark','light','dark']){
         await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=value},theme);
         if(theme==='dark'){
+          await page.waitForFunction(()=>{const node=document.querySelector('#modalBody input[name="name"]');return node&&getComputedStyle(node).backgroundColor==='rgb(41, 41, 46)'},{},{timeout:4000});
           const colors=await page.locator('#modalBody').evaluate(node=>({bg:getComputedStyle(node).backgroundColor,input:getComputedStyle(node.querySelector('input[name="name"]')).backgroundColor,text:getComputedStyle(node.querySelector('input[name="name"]')).color,label:getComputedStyle(node.querySelector('.field>span')).color}));
           assert.equal(colors.bg,'rgb(24, 24, 27)');assert.equal(colors.input,'rgb(41, 41, 46)');assert.equal(colors.text,'rgb(245, 245, 247)');assert.equal(colors.label,'rgb(212, 212, 220)');
         }
