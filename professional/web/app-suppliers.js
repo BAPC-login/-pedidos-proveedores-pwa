@@ -87,7 +87,7 @@ async function openSupplierProfile(supplier,data){
     <section class="supplier-profile-section"><h3>Datos generales</h3><p>Identificación y contacto del proveedor.</p><div class="form-grid">
       <label class="field full"><span>Nombre comercial</span><input name="name" value="${esc(supplier?.name||'')}" required></label><label class="field full"><span>Razón social</span><input name="legalName" value="${esc(supplier?.legalName||'')}"></label>
       <label class="field"><span>RUT</span><input name="rut" value="${esc(supplier?.rut||'')}"></label><label class="field"><span>Contacto</span><input name="contactName" value="${esc(supplier?.contactName||'')}"></label>
-      <label class="field"><span>Correo</span><input name="email" type="email" value="${esc(supplier?.email||'')}"></label><label class="field"><span>Teléfono</span><input name="phone" type="tel" value="${esc(supplier?.phone||'')}"></label>
+      <label class="field"><span>Correo</span><input name="email" type="email" value="${esc(supplier?.email||'')}"></label><label class="field"><span>Teléfono / WhatsApp del vendedor</span><input name="phone" type="tel" placeholder="+56 9 1234 5678" value="${esc(supplier?.phone||'')}"></label>
     </div></section>
     <section class="supplier-profile-section"><h3>Condiciones de abastecimiento</h3><p>Parámetros usados al planificar y emitir pedidos.</p><div class="form-grid">
       <label class="field"><span>Plazo de entrega</span><div class="input-suffix"><input name="leadDays" type="number" min="0" max="365" value="${Number(supplier?.leadDays||0)}" inputmode="numeric"><span>días</span></div></label>
