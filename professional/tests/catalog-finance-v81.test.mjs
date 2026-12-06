@@ -16,7 +16,8 @@ const combined=read('../worker/src/combined.js');
 
 assert.match(catalog,/const LIST_PAGE=48,MOBILE_PAGE=28,MATRIX_PRODUCTS=32,MATRIX_SUPPLIERS=36/,'catalog must bound mounted products and supplier matrix size');
 assert.match(catalog,/IntersectionObserver/,'catalog images must hydrate on demand');
-assert.match(catalog,/slice\(0,MATRIX_PRODUCTS\)/,'matrix must cap rendered products');
+assert.match(catalog,/size=view==='matrix'\?MATRIX_PRODUCTS/,'matrix must append bounded batches without hiding later products');
+assert.match(catalog,/IntersectionObserver\(entries=>/,'matrix must progressively load when approaching the bottom');
 assert.match(catalog,/\/insights\?months=12/,'catalog must expose product history');
 assert.match(catalog,/\/manual-price`/,'catalog must expose guarded manual last-price editing');
 assert.match(productInsights,/manual_price_locked_by_invoice/,'manual price must lock after invoice evidence exists');
