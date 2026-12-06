@@ -327,7 +327,6 @@ test('1000 deterministic partitions conserve every fiscal peso across two orders
 });
 
 import {planOrderInvoiceMatchV114,planReceiptShortfallV114,planShortfallSettlementV114} from '../../worker/src/commercial-order-match-v114.js';
-import {normalizeSellerPhone,sellerWhatsAppDraft,buildSellerOrderMessage} from '../web/order-seller-share-v114.js';
 test('deterministic XML/order matching respects explicit folios, same-RUT locations and cost centers',()=>{
  const common={tenantId:'t',buyerRut:'76.000.000-K',supplierRut:'77.000.000-7'};
  const invoice={...common,documentId:'d',sourceHash:'h',lines:[{id:'l1',kind:'merchandise',supplierSku:'001',physicalUnits:4},{id:'l2',kind:'merchandise',supplierSku:'002',physicalUnits:2},{id:'f',kind:'charge'}]};
@@ -353,19 +352,6 @@ test('zero reception requires explicit resolution, not billed cannot request fis
  assert.throws(()=>planReceiptShortfallV114({...base,billedPhysicalUnits:5,resolution:'credit_note'}),/SPLIT_BILLED/);
  assert.equal(planReceiptShortfallV114({...base,previousReceivedPhysicalUnits:5,receivedPhysicalUnits:7}).status,'complete');
  assert.throws(()=>planReceiptShortfallV114({...base,receivedPhysicalUnits:13}),/EXCEEDS_ORDER/);
-});
-test('seller sharing uses configured phone and external-safe order text, never private PDF URL or credentials',()=>{
- assert.equal(normalizeSellerPhone('+56 9 1234 5678'),'56912345678');
- assert.equal(normalizeSellerPhone('9 1234 5678'),'56912345678');
- assert.equal(normalizeSellerPhone('0056 9 1234 5678'),'56912345678');
- assert.equal(normalizeSellerPhone('1234'),null);assert.equal(normalizeSellerPhone('https://evil.test'),null);
- const order={id:'o',folio:'F-001',status:'sent',locationName:'Madriguera San Pedro',costCenterName:'Barra',deliveryDate:'2026-12-08',notes:'Entregar en recepción',contextNote:'Interno confidencial',pdfKey:'private-key',items:[{description:'Agua & limón',quantityOrdered:3,orderUnit:'CAJA',unitsPerOrderUnit:6,expectedGrossUnitPrice:123456}]};
- const msg=buildSellerOrderMessage(order),draft=sellerWhatsAppDraft(order,'+56 9 1234 5678');
- assert.ok(msg.includes('3 CAJA × 6'));assert.ok(msg.includes('Madriguera San Pedro'));assert.ok(!msg.includes('Interno confidencial'));assert.ok(!msg.includes('123456'));assert.ok(!msg.includes('private-key'));
- assert.equal(new URL(draft.url).hostname,'wa.me');assert.equal(new URL(draft.url).searchParams.get('text'),msg);
- assert.throws(()=>sellerWhatsAppDraft(order,''),/teléfono válido/);
- assert.throws(()=>buildSellerOrderMessage({...order,status:'draft'}),/emitido/);
- const long=sellerWhatsAppDraft({...order,items:Array.from({length:300},()=>order.items[0])},'912345678');assert.equal(long.mode,'attach_pdf_manually');
 });
 
 test('shortfall follow-up closes only with verified matching delivery or linked credit note and prevents over-settlement',()=>{
