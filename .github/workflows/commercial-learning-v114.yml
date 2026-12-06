@@ -29,3 +29,32 @@ jobs:
         with: {node-version: '22'}
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm run verify
+
+  local-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: professional
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: '22'}
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund wrangler@4.114.0 playwright
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Local simulator and synthetic browser QA
+        run: |
+          set -euo pipefail
+          npm run dev:local > /tmp/nuvasto-local.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; tail -100 /tmp/nuvasto-local.log' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/_local/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8787/_local/ready
+          npm run qa:local:browser
