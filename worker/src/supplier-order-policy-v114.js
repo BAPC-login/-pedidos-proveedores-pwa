@@ -30,3 +30,13 @@ export function nextSupplierDispatch({orderDate,localTime,leadDays=0,cutoffTime=
  }
  throw Error('NO_DISPATCH_DAY');
 }
+
+// Chile civil time, independent of device locale or UTC offset (including DST).
+// Use the company's configured time zone when multi-country support is mounted.
+export function supplierDispatchSuggestion({now,leadDays=0,cutoffTime='',dispatchDays=[],timeZone='America/Santiago'}){
+ if(!dispatchDays.length)return null; // legacy / unspecified calendar is not a promise
+ const instant=new Date(now);
+ if(!Number.isFinite(instant.getTime()))throw Error('INVALID_ORDER_DATE');
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(instant).filter(p=>p.type!=='literal').map(p=>[p.type,p.value]));
+ return nextSupplierDispatch({orderDate:parts.year+'-'+parts.month+'-'+parts.day,localTime:parts.hour+':'+parts.minute,leadDays,cutoffTime,dispatchDays}).date;
+}
