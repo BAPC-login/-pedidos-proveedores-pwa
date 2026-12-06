@@ -369,7 +369,7 @@ test('shortfall follow-up closes only with verified matching delivery or linked 
 });
 
 import {normalizeVendorPhone,safeSupplierPortal,supplierOrderContact} from '../web/supplier-contact-v114.js';
-import {normalizeSupplierOrderPolicy,readSupplierOrderPolicy,nextSupplierDispatch} from '../../worker/src/supplier-order-policy-v114.js';
+import {normalizeSupplierOrderPolicy,readSupplierOrderPolicy,nextSupplierDispatch,supplierDispatchSuggestion} from '../../worker/src/supplier-order-policy-v114.js';
 test('supplier dispatch policy preserves selected weekdays and accounts for Chile civil cutoff',()=>{
  assert.deepEqual(normalizeSupplierOrderPolicy({channel:'portal',dispatchDays:[5,1,3],portalUrl:'https://portal.example.com/orders'}),{version:1,channel:'portal',dispatchDays:[1,3,5],portalUrl:'https://portal.example.com/orders'});
  assert.equal(readSupplierOrderPolicy('{}','912345678').channel,'seller');
@@ -424,4 +424,11 @@ test('supplier JSON subdocument update preserves existing identity and ordering 
  db.prepare("UPDATE s SET settings_json=json_set(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.identity',json(?))").run(JSON.stringify({logoKey:'new'}));
  const actual=JSON.parse(db.prepare('SELECT settings_json FROM s').get().settings_json);assert.deepEqual(actual.orderPolicy,policy);assert.equal(actual.identity.logoKey,'new');
  }finally{db.close()}
+});
+
+test('dispatch recommendation uses Chile local time rather than UTC or device time',()=>{
+ const policy={leadDays:0,cutoffTime:'16:00',dispatchDays:[1,3,5]};
+ assert.equal(supplierDispatchSuggestion({...policy,now:'2026-12-04T18:59:00Z'}),'2026-12-04');
+ assert.equal(supplierDispatchSuggestion({...policy,now:'2026-12-04T19:00:00Z'}),'2026-12-07');
+ assert.equal(supplierDispatchSuggestion({...policy,dispatchDays:[],now:'2026-12-04T19:00:00Z'}),null);
 });
