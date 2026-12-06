@@ -397,13 +397,15 @@ test('contact action prefers phone, falls back to HTTPS portal, disappears witho
 });
 test('catalog matrix exposes bounded rows and columns, horizontal scroll and filter resets',()=>{
  const source=readFileSync(new URL('../web/app-catalog.js',import.meta.url),'utf8');
- assert.match(source,/products\.slice\(rowPage\*MATRIX_PRODUCTS,\(rowPage\+1\)\*MATRIX_PRODUCTS\)/);
+ assert.match(source,/products\.slice\(from,to\)/);
  assert.match(source,/slice\(columnPage\*MATRIX_SUPPLIERS,\(columnPage\+1\)\*MATRIX_SUPPLIERS\)/);
- assert.match(source,/data-matrix-row="1"/);
+ assert.match(source,/tbody\.insertAdjacentHTML\('beforeend'/);
  assert.match(source,/data-matrix-col="1"/);
  assert.match(source,/overflow-x:auto!important/);
  assert.match(source,/scrollBy\(/);
- assert.match(source,/rowPage=0;columnPage=0;render\(false\)/);
+ assert.match(source,/rowCount=MATRIX_PRODUCTS;columnPage=0;render\(false\)/);
+ assert.match(source,/loadObserver\.observe\(sentinel\)/);
+ assert.match(source,/grid\.insertAdjacentHTML\('beforeend'/);
 });
 
 import {encryptSupplierPortalCredential,decryptSupplierPortalCredential} from '../../worker/src/supplier-portal-credential-v114.js';
