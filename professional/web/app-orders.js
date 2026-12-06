@@ -2,7 +2,9 @@ import {$,$$,esc,state,api,toast,date,money,clearResponseCache} from './app-core
 import {registerRouteRenderer,openRoute} from './app-router-v14.js';
 import {editProcurementContext} from './app-procurement-context-v105.js';
 import {openOrderDetail} from './app-order-detail-v30.js';
-import {prepareOrderShare,shareDocument,sharePreparedOrderNow} from './app-file-actions.js';
+import {prepareOrderShare,shareDocument,sharePreparedOrderNow,isOrderShareReady} from './app-file-actions.js';
+import {openModal} from './app-modal.js';
+import {sellerWhatsAppDraft} from './order-seller-share-v114.js';
 import {openOrder} from './app-actions.js';
 import {loadCapabilitiesV30} from './app-runtime-v30.js';
 import {filterCount,openFilterDrawer,optionList,savedFilters,skeletonCards,statusLabel,uniq} from './app-v32-base.js';
@@ -84,14 +86,14 @@ async function loadOrdersPage(history,filters,cursor=''){
 function transitionOptions(){return[]} // No manual approve/send/confirm steps in the operative UI.
 function actionOptions(order,{history=false,cap={}}={}){
   const contextActions=['owner','admin','purchaser'].includes(state.me?.user?.role)?[['context','Observación interna']]:[];
-  if(history)return[['view','Ver detalle'],...contextActions,...(order.status==='closed'&&Number(order.invoiceCount||0)===0&&cap.invoices?.upload?[['invoice','Adjuntar factura pendiente']]:[]),['preview','Vista previa PDF'],['documents','Documentos'],['share','Compartir PDF']];
+  if(history)return[['view','Ver detalle'],...contextActions,...(order.status==='closed'&&Number(order.invoiceCount||0)===0&&cap.invoices?.upload?[['invoice','Adjuntar factura pendiente']]:[]),['preview','Vista previa PDF'],['documents','Documentos'],['share','Compartir pedido']];
   if(order.status==='draft')return[['view','Ver pedido'],...contextActions,['edit','Editar'],['preview','Vista previa PDF'],['emit','Emitir'],['duplicate','Duplicar'],['collaboration','Colaboración interna'],['delete-draft','Eliminar borrador']];
   const options=[['view','Ver detalle'],...contextActions,['preview','Vista previa PDF']];
   if(cap.invoices?.upload)options.push(['invoice','Adjuntar factura (opcional)']);
   if(['owner','admin','receiver','purchaser'].includes(state.me?.user?.role))options.push(['receive','Recepcionar']);
   if(!hasReception(order)&&['requested','approved','sent','confirmed'].includes(order.status)&&canTransition(cap.role,'cancelled'))options.push(['no-show','Proveedor no presentado']);
   if(Number(order.invoiceCount||0)>0&&hasReception(order)&&cap.invoices?.reconcile)options.push(['reconcile','Revisar diferencias']);
-  options.push(['collaboration','Colaboración interna'],['documents','Documentos'],['share','Compartir PDF']);
+  options.push(['collaboration','Colaboración interna'],['documents','Documentos'],['share','Compartir pedido']);
   return options;
 }
 function card(order,{selectable=false,history=false,cap={}}={}){
@@ -99,7 +101,32 @@ function card(order,{selectable=false,history=false,cap={}}={}){
   return`<article class="v32-card ${selectable?'v67-selectable':''}" data-v32-order-card="${esc(order.id)}">${select}<header class="v32-card-head"><div><span class="eyebrow">${esc(order.status==='draft'?'BORRADOR':order.folio)}</span>${legacy}${order.archiveReason==='invoice_timeout'?'<small class="v67-legacy">Archivado por plazo · factura no vinculada a tiempo</small>':''}<h3>${esc(order.supplierName)}</h3><p>${esc(order.locationName)} · ${esc(order.costCenterName||'Sin centro')}</p>${order.contextNote?`<p class="v32-order-note"><strong>Evento / observación interna:</strong> ${esc(order.contextNote)}</p>`:''}${order.notes?`<p class="v32-order-note"><strong>Nota al proveedor:</strong> ${esc(order.notes)}</p>`:''}</div><span class="v32-chip ${info.className}">${esc(info.label)}</span></header><div class="v32-metrics"><article class="v32-metric"><strong>${day(order.deliveryDate)}</strong><small>Entrega</small></article><article class="v32-metric"><strong>${Number(order.itemCount||0)}</strong><small>Productos</small></article><article class="v32-metric"><strong>${Number(order.grossTotal||0)>0?money(order.grossTotal):'—'}</strong><small>Estimado</small></article><article class="v32-metric"><strong>${Number(order.invoiceCount||0)>0?money(order.invoicedGrossTotal||0):'—'}</strong><small>Facturado</small></article></div>${taskMarkup(order)}<div class="v32-actions v100-order-shortcuts"><button class="btn primary primary-action" data-v32-order-primary="${esc(order.id)}" ${!history&&order.status!=='draft'&&!cap.invoices?.upload?'disabled':''}>${primary}</button><button class="btn v100-order-share" data-v32-order-share="${esc(order.id)}" type="button" aria-label="Compartir pedido">${svg('share')}<span>Compartir</span></button><button class="btn v100-order-preview" data-v32-order-preview="${esc(order.id)}" type="button" aria-label="Visualizar pedido">${svg('preview')}<span>Visualizar</span></button>${native}</div></article>`;
 }
 async function sharePreparedOrders(orders){const prepared=[];for(const order of orders)prepared.push(await prepareOrderShare(order));const files=prepared.map(item=>item.file).filter(Boolean);if(!files.length)throw new Error('No hay PDFs disponibles');if(navigator.share&&(!navigator.canShare||navigator.canShare({files}))){try{await navigator.share({title:`${files.length} pedido${files.length===1?'':'s'}`,files});return}catch(error){if(error?.name==='AbortError')return;throw error}}for(const item of prepared)await shareDocument(item.document.key,item.document.name)}
-function shareOrder(order){if(!order)return;try{const result=sharePreparedOrderNow(order);Promise.resolve(result).catch(error=>{if(error?.name!=='AbortError')toast(error.message,'error')})}catch(error){if(error?.code==='share_not_ready')prepareOrderShare(order).catch(()=>{});toast(error.message,'error')}}
+function shareOrder(order){
+  if(!order||['draft','cancelled'].includes(order.status))return;
+  const token=state.token;
+  const dialog=openModal({eyebrow:'PEDIDO EMITIDO',title:'Compartir pedido',subtitle:order.folio+' · '+order.supplierName,hideSubmit:true,body:`<div class="stack"><button type="button" class="btn primary" id="v114NativeOrderShare" disabled>Compartir PDF con el dispositivo</button><small id="v114NativeShareStatus">Preparando PDF…</small><button type="button" class="btn" id="v114VendorOrderShare" disabled>Compartir a vendedor · WhatsApp</button><small id="v114VendorShareStatus">Consultando contacto del proveedor…</small><p class="muted">WhatsApp abre un borrador de texto. Para adjuntar el PDF, utiliza el menú nativo o adjúntalo manualmente en el chat.</p></div>`});
+  const sequence=dialog.dataset.modalSequence,active=()=>dialog.open&&dialog.dataset.modalSequence===sequence&&state.token===token;
+  const native=$('#v114NativeOrderShare'),nativeStatus=$('#v114NativeShareStatus'),vendor=$('#v114VendorOrderShare'),vendorStatus=$('#v114VendorShareStatus');
+  const prepare=()=>{native.disabled=true;nativeStatus.textContent='Preparando PDF…';prepareOrderShare(order).then(()=>{if(active()){native.disabled=false;nativeStatus.textContent='PDF listo'}}).catch(error=>{if(active()){native.disabled=false;nativeStatus.textContent=error.message+' · Presiona para reintentar.'}})};
+  native.onclick=()=>{
+    if(!active())return;
+    try{
+      if(!isOrderShareReady(order)){prepare();return}
+      Promise.resolve(sharePreparedOrderNow(order)).catch(error=>{if(active()&&error?.name!=='AbortError')toast(error.message,'error')});
+    }catch(error){if(active())toast(error.message,'error')}
+  };
+  prepare();
+  Promise.all([api('/api/orders/'+encodeURIComponent(order.id),{fresh:true}),api('/api/suppliers',{fresh:true})]).then(([details,providers])=>{
+    if(!active())return;
+    const full=details.order,provider=(providers.suppliers||[]).find(p=>p.id===order.supplierId);
+    if(!full||full.id!==order.id||full.supplierId!==order.supplierId||!provider)throw Error('No se pudo verificar el contacto de este pedido');
+    const draft=sellerWhatsAppDraft(full,provider.phone);
+    vendor.disabled=false;
+    vendorStatus.textContent=(provider.contactName||provider.name||'Vendedor')+(draft.mode==='attach_pdf_manually'?' · Pedido extenso: adjunta el PDF manualmente.':' · Mensaje listo para revisar antes de enviarlo.');
+    vendor.onclick=()=>{if(active())window.open(draft.url,'_blank','noopener,noreferrer')};
+  }).catch(error=>{if(active())vendorStatus.textContent=error.message});
+}
+
 async function previewOrder(order){
   if(!order)return;
   const nativeWindow=window.open('about:blank','_blank');
@@ -132,7 +159,7 @@ async function markNotPresented(order){
   clearResponseCache();state.cache.orders=[];toast('Pedido archivado como no presentado');await openOrderDetail(order.id);
 }
 async function collaboration(order){const button=document.querySelector(`[data-v41-collaboration="${CSS.escape(String(order?.id||''))}"]`);if(button)return button.click();return openOrderDetail(order.id)}
-async function runNativeAction(order,action,{history=false}={}){if(!order||!action)return;if(action==='context')return editProcurementContext('order',order.id,order.folio||order.supplierName,()=>openRoute(history?'history':'orders','',{replace:true}));if(action==='view')return openOrderDetail(order.id);if(action==='edit')return detailAction(order.id,'#v30EditOrder');if(action==='preview')return previewOrder(order);if(action==='emit')return detailAction(order.id,'#v30EmitOrder');if(action==='duplicate')return detailAction(order.id,'#v30Duplicate');if(action==='delete-draft')return deleteDraft(order);if(action==='collaboration')return collaboration(order);if(action==='invoice')return detailAction(order.id,'#v30AttachInvoice');if(action==='receive')return detailAction(order.id,'#v30Reception');if(action==='reconcile')return detailAction(order.id,'#v30Reconcile');if(action==='no-show')return markNotPresented(order);if(action==='documents'){if(window.NuvastoMultiInvoice?.open)return window.NuvastoMultiInvoice.open({orderId:order.id,returnToHistory:history});return openOrderDetail(order.id)}if(action==='share')return sharePreparedOrderNow(order);if(action.startsWith('state:'))return transitionState(order,action.slice(6))}
+async function runNativeAction(order,action,{history=false}={}){if(!order||!action)return;if(action==='context')return editProcurementContext('order',order.id,order.folio||order.supplierName,()=>openRoute(history?'history':'orders','',{replace:true}));if(action==='view')return openOrderDetail(order.id);if(action==='edit')return detailAction(order.id,'#v30EditOrder');if(action==='preview')return previewOrder(order);if(action==='emit')return detailAction(order.id,'#v30EmitOrder');if(action==='duplicate')return detailAction(order.id,'#v30Duplicate');if(action==='delete-draft')return deleteDraft(order);if(action==='collaboration')return collaboration(order);if(action==='invoice')return detailAction(order.id,'#v30AttachInvoice');if(action==='receive')return detailAction(order.id,'#v30Reception');if(action==='reconcile')return detailAction(order.id,'#v30Reconcile');if(action==='no-show')return markNotPresented(order);if(action==='documents'){if(window.NuvastoMultiInvoice?.open)return window.NuvastoMultiInvoice.open({orderId:order.id,returnToHistory:history});return openOrderDetail(order.id)}if(action==='share')return shareOrder(order);if(action.startsWith('state:'))return transitionState(order,action.slice(6))}
 
 export async function renderOrdersHistoryV32(mode='orders'){
   injectStyles();const history=mode==='history';state.view=mode;$$('.nav-item[data-view],.bottom-item[data-view]').forEach(button=>button.classList.toggle('active',button.dataset.view===mode));if($('#pageEyebrow'))$('#pageEyebrow').textContent=history?'TRAZABILIDAD':'OPERACIÓN';if($('#pageTitle'))$('#pageTitle').textContent=history?'Historial':'Pedidos';$('#mainContent').innerHTML=`<section class="v32-page">${skeletonCards(4)}</section>`;
@@ -141,11 +168,11 @@ export async function renderOrdersHistoryV32(mode='orders'){
     $('#mainContent').innerHTML=`<section class="v32-page"><header class="v32-head"><div><span class="eyebrow">${history?'TRAZABILIDAD CERRADA':'OPERACIÓN ACTIVA'}</span><h2>${history?'Historial de pedidos':'Pedidos pendientes de recepción o cierre'}</h2><p>${history?'Pedidos cerrados, anulados o archivados por siete días sin factura. Factura, conciliación y pago mantienen su trazabilidad de forma independiente.':'Un pedido se cierra después de registrar una recepción. Factura, conciliación y pago son controles independientes y nunca bloquean el cierre operativo.'}</p></div><div class="v32-head-actions">${!history&&cap.orders?.create?`<button class="btn primary" id="v32NewOrder">${svg('plus')} Nuevo pedido</button>`:''}${history&&cap.invoices?.view?'<button class="btn" id="v32HistoryInvoices" type="button">Buscar facturas</button>':''}</div></header><div id="v67Fallback"></div><div class="v32-toolbar"><label class="v32-search"><span class="sr-only">Buscar pedidos</span><input id="v32OrderSearch" value="${esc(filters.query)}" placeholder="Buscar folio, proveedor u observación"></label><button class="v32-filter-trigger" id="v32OrderFilters" type="button">Filtros <span class="v32-filter-count ${filterCount(filters)?'':'hidden'}" id="v32OrderFilterCount">${filterCount(filters)}</span></button></div>${history?'':'<section class="v67-bulkbar"><div><strong id="v67BulkCount">0 borradores seleccionados</strong><small>La selección masiva solo modifica borradores. Los emitidos se gestionan individualmente hasta su recepción y cierre.</small></div><button class="btn primary" id="v67BulkEmit" type="button" disabled>Emitir</button><button class="btn danger" id="v67BulkDelete" type="button" disabled>Eliminar</button></section>'}<div class="v32-grid" id="v32OrderGrid"></div><div class="v67-load-more" id="v67LoadMoreWrap"></div></section>`;
     const cacheLoaded=()=>{const current=new Map((state.cache.orders||[]).map(item=>[item.id,item]));for(const order of orders)current.set(order.id,order);state.cache.orders=[...current.values()]};
     const updateBulk=()=>{const count=$('#v67BulkCount');if(count)count.textContent=`${selected.size} borrador${selected.size===1?'':'es'} seleccionado${selected.size===1?'':'s'}`;['v67BulkEmit','v67BulkDelete'].forEach(id=>{const button=$(`#${id}`);if(button)button.disabled=!selected.size})};
-    const primeOrderShare=order=>{if(!order||order.status==='draft')return;prepareOrderShare(order).then(()=>{const button=$(`[data-v32-order-share="${CSS.escape(String(order.id))}"]`);if(button){button.disabled=false;button.dataset.shareReady='1'}}).catch(error=>console.warn('order_share_prepare_failed',order.id,error))};
+    const primeOrderShare=order=>{if(!order||order.status==='draft'||order.status==='cancelled')return;prepareOrderShare(order).then(()=>{const button=$(`[data-v32-order-share="${CSS.escape(String(order.id))}"]`);if(button){button.disabled=false;button.dataset.shareReady='1'}}).catch(error=>console.warn('order_share_prepare_failed',order.id,error))};
     const bindCards=()=>{
       shareObserver?.disconnect();shareObserver=null;const cards=$$('[data-v32-order-card]');if(cards.length){if('IntersectionObserver'in window){shareObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;shareObserver?.unobserve(entry.target);primeOrderShare(orders.find(item=>item.id===entry.target.dataset.v32OrderCard))}},{rootMargin:'700px 0px'});cards.forEach(node=>shareObserver.observe(node))}else cards.slice(0,8).forEach(node=>primeOrderShare(orders.find(item=>item.id===node.dataset.v32OrderCard)))}
       $$('[data-v32-order-share]').forEach(button=>button.onclick=()=>shareOrder(orders.find(item=>item.id===button.dataset.v32OrderShare)));
-      $$('[data-v32-order-share]').filter(button=>orders.find(item=>item.id===button.dataset.v32OrderShare)?.status==='draft').forEach(button=>button.disabled=true);
+      $$('[data-v32-order-share]').filter(button=>orders.find(item=>item.id===button.dataset.v32OrderShare)?.status==='draft'||orders.find(item=>item.id===button.dataset.v32OrderShare)?.status==='cancelled').forEach(button=>button.disabled=true);
       $$('[data-v32-order-preview]').forEach(button=>button.onclick=()=>previewOrder(orders.find(item=>item.id===button.dataset.v32OrderPreview)).catch(error=>toast(error.message,'error')));
       $$('[data-v32-order-primary]').forEach(button=>button.onclick=async()=>{
         const order=orders.find(item=>item.id===button.dataset.v32OrderPrimary);
