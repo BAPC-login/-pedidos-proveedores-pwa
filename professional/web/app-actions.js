@@ -107,7 +107,7 @@ function openSupplier(){
       <label class="field"><span>RUT</span><input name="rut" inputmode="text" placeholder="76.123.456-7"></label>
       <label class="field"><span>Contacto</span><input name="contactName" autocomplete="name"></label>
       <label class="field"><span>Correo</span><input name="email" type="email" autocomplete="email"></label>
-      <label class="field"><span>Teléfono</span><input name="phone" type="tel" autocomplete="tel"></label>
+      <label class="field"><span>Teléfono / WhatsApp del vendedor</span><input name="phone" type="tel" placeholder="+56 9 1234 5678" autocomplete="tel"></label>
       <label class="field"><span>Plazo de entrega</span><div class="input-suffix"><input name="leadDays" type="number" min="0" value="0" inputmode="numeric"><span>días</span></div></label>
       <label class="field"><span>Pedido mínimo</span><input name="minimumOrder" type="number" min="0" value="0" inputmode="numeric"></label>
       <label class="field full"><span>Condiciones de pago</span><input name="paymentTerms" placeholder="Ej: 30 días"></label>
