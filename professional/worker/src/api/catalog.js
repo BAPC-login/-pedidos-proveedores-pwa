@@ -1,5 +1,5 @@
 import {readCatalog} from './catalog-read-v111.js';
-import {normalizeSupplierOrderPolicy,readSupplierOrderPolicy} from '../../../../worker/src/supplier-order-policy-v114.js';
+import {normalizeSupplierOrderPolicy,readSupplierOrderPolicy,supplierDispatchSuggestion} from '../../../../worker/src/supplier-order-policy-v114.js';
 import {
   HttpError,
   ROLES,
@@ -133,6 +133,9 @@ function supplierOrderPolicyInput(input){
   if(input===undefined)return null;
   try{return normalizeSupplierOrderPolicy(input)}catch{throw new HttpError(400,'Canal, dirección de portal o días de despacho inválidos','invalid_supplier_order_policy')}
 }
+function supplierDispatchDate(row,now){
+  try{return supplierDispatchSuggestion({now,leadDays:Number(row.lead_days||0),cutoffTime:row.cutoff_time||'',dispatchDays:readSupplierOrderPolicy(row.settings_json,row.phone).dispatchDays})}catch{return null}
+}
 export async function listSuppliers(env, actor, url) {
   const query = String(url.searchParams.get('q') || '').trim();
   const activeOnly = url.searchParams.get('active') !== 'all';
@@ -150,6 +153,7 @@ export async function listSuppliers(env, actor, url) {
     ORDER BY s.active DESC, s.name COLLATE NOCASE
     LIMIT 500
   `).bind(actor.orgId, query, query, query, activeOnly ? 1 : 0).all();
+  const now=new Date().toISOString();
   return rows(result).map(supplier => ({
     id: supplier.id,
     name: supplier.name,
@@ -160,6 +164,7 @@ export async function listSuppliers(env, actor, url) {
     contactName: supplier.contact_name,
     leadDays: Number(supplier.lead_days || 0),
     orderPolicy: readSupplierOrderPolicy(supplier.settings_json,supplier.phone),
+    nextDispatchDate: supplierDispatchDate(supplier,now),
     cutoffTime: supplier.cutoff_time,
     minimumOrder: Number(supplier.minimum_order || 0),
     paymentTerms: supplier.payment_terms,
