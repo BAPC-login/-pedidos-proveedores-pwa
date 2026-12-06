@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import {checkDocument,reconstructCosts,inverseCharge,learnCommercialModels,resolveCommercialSkill,predictNet,recommendWithCommercialSkills} from '../../worker/src/commercial-learning-v114.js';
 import {projectSupplierTaxDocumentV1,buildReceiptCostObservation} from '../../worker/src/commercial-sii-adapter-v114.js';
-import {buildAcquisitionCostEvent} from '../../worker/src/commercial-cost-event-v114.js';
+import {buildAcquisitionCostEvent,buildAcquisitionCostAttributionEventV1} from '../../worker/src/commercial-cost-event-v114.js';
 import {renderReceiptCostFields,renderCommercialAdmin,summarizeCommercialPage} from '../web/commercial-learning-ui-v114.js';
 import {makeCommercialLearningRepository} from '../worker/src/api/commercial-learning-repository-v114.js';
 const scope={tenantId:'tenant-a',buyerRut:'11111111-1',supplierRut:'76000000-K',brandId:'brand-a',locationId:'loc-a'};
@@ -294,4 +294,19 @@ test('administrative UI uses server permission hints, revision-bound commands an
  assert.throws(()=>buildCommercialTransitionRequestV114({...args,targetRevision:3}),/versión anterior/);
  assert.throws(()=>buildCommercialTransitionRequestV114({...args,action:'obsolete'}),/inválida/);
  assert.throws(()=>buildCommercialTransitionRequestV114({...args,skill:{...skill,report:{synthetic:true}},action:'approve'}),/inválida/);
+});
+
+test('receipt attribution event connects reconciled source, validated observation and exact partial amounts; replay emits nothing',()=>{
+ const d=ccu(),reconstruction=reconstructCosts(d,{f:fixedBox}),lineId='445433';
+ const links=[{scope:d.scope,documentId:d.documentId,sourceHash:d.sourceHash,lineId,orderId:'o',productId:'p',physicalUnits:4}];
+ const observation={...buildReceiptCostObservation({projection:d,reconstruction,lineId,confirmedGrossUnitClp:25934,receivedPhysicalUnits:2,reason:null}),validation:'validated'};
+ const args={eventId:'event-1',occurredAt:'2026-12-04T00:00:00Z',projection:d,reconstruction,lineId,links,prior:[],request:{receiptId:'r1',receiptRevision:1,orderId:'o',productId:'p',physicalUnits:2},observation};
+ const a=buildAcquisitionCostAttributionEventV1(args);
+ assert.equal(a.event.eventType,'procurement.acquisition_cost.attributed.v1');
+ assert.equal(a.event.allocatedReceiptComponents.grossClp,51868);
+ assert.equal(a.event.documentLineGrossClp,103736);
+ assert.equal(a.event.receivedPhysicalUnits,2);assert.equal(a.event.accountingCostClp,null);
+ assert.equal(buildAcquisitionCostAttributionEventV1({...args,prior:[a.snapshot]}).event,null);
+ assert.throws(()=>buildAcquisitionCostAttributionEventV1({...args,observation:{...observation,physicalUnits:3}}),/QUANTITY_MISMATCH/);
+ assert.throws(()=>buildAcquisitionCostAttributionEventV1({...args,observation:{...observation,validation:'pending_review'}}),/REQUIRES_RECONCILED/);
 });
