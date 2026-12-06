@@ -405,3 +405,23 @@ test('catalog matrix exposes bounded rows and columns, horizontal scroll and fil
  assert.match(source,/scrollBy\(/);
  assert.match(source,/rowPage=0;columnPage=0;render\(false\)/);
 });
+
+import {encryptSupplierPortalCredential,decryptSupplierPortalCredential} from '../../worker/src/supplier-portal-credential-v114.js';
+test('portal credential envelope encrypts both fields and binds tenant supplier revision and key',async()=>{
+ const secret=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),scope={tenantId:'t1',supplierId:'s1',revision:1,keyId:'k1'};
+ const username='synthetic-user',password='synthetic-password-not-real';
+ const a=await encryptSupplierPortalCredential({scope,secret,username,password}),b=await encryptSupplierPortalCredential({scope,secret,username,password});
+ assert.notEqual(a.iv,b.iv);assert.notEqual(a.ciphertext,b.ciphertext);
+ assert.ok(!JSON.stringify(a).includes(username));assert.ok(!JSON.stringify(a).includes(password));
+ assert.deepEqual(await decryptSupplierPortalCredential({scope,secret,envelope:a}),{username,password});
+ for(const patch of [{tenantId:'t2'},{supplierId:'s2'},{revision:2},{keyId:'k2'}])await assert.rejects(decryptSupplierPortalCredential({scope:{...scope,...patch},secret,envelope:a}),/CREDENTIAL_/);
+ await assert.rejects(decryptSupplierPortalCredential({scope,secret:btoa('x'.repeat(32)),envelope:a}),/DECRYPTION_FAILED/);
+});
+test('supplier JSON subdocument update preserves existing identity and ordering policy in SQLite',()=>{
+ const db=new DatabaseSync(':memory:');try{db.exec("CREATE TABLE s(settings_json TEXT); INSERT INTO s VALUES ('{\"identity\":{\"logoKey\":\"old\"}}')");
+ const policy=normalizeSupplierOrderPolicy({channel:'portal',dispatchDays:[1,5],portalUrl:'https://portal.example.com/'});
+ db.prepare("UPDATE s SET settings_json=json_set(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.orderPolicy',json(?))").run(JSON.stringify(policy));
+ db.prepare("UPDATE s SET settings_json=json_set(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.identity',json(?))").run(JSON.stringify({logoKey:'new'}));
+ const actual=JSON.parse(db.prepare('SELECT settings_json FROM s').get().settings_json);assert.deepEqual(actual.orderPolicy,policy);assert.equal(actual.identity.logoKey,'new');
+ }finally{db.close()}
+});
