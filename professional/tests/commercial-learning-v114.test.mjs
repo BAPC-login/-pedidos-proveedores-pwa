@@ -325,3 +325,45 @@ test('1000 deterministic partitions conserve every fiscal peso across two orders
   assert.equal(attributeReceiptLineV114({...ctx,prior,request:requests[0]}).status,'replayed');
  }
 });
+
+import {planOrderInvoiceMatchV114,planReceiptShortfallV114} from '../../worker/src/commercial-order-match-v114.js';
+import {normalizeSellerPhone,sellerWhatsAppDraft,buildSellerOrderMessage} from '../web/order-seller-share-v114.js';
+test('deterministic XML/order matching respects explicit folios, same-RUT locations and cost centers',()=>{
+ const common={tenantId:'t',buyerRut:'76.000.000-K',supplierRut:'77.000.000-7'};
+ const invoice={...common,documentId:'d',sourceHash:'h',lines:[{id:'l1',kind:'merchandise',supplierSku:'001',physicalUnits:4},{id:'l2',kind:'merchandise',supplierSku:'002',physicalUnits:2},{id:'f',kind:'charge'}]};
+ const order=(id,locationId,costCenterId,sku)=>({...common,id,folio:'F-'+id,locationId,costCenterId,status:'sent',lines:[{id:'p-'+id,productId:'product-'+sku,supplierSku:sku,orderedPhysicalUnits:6,attributedPhysicalUnits:0}]});
+ const orders=[order('bar','madriguera','barra','001'),order('kitchen','madriguera','cocina','002'),order('coffee','maadaam','cafeteria','001')];
+ const base={invoice,orders,allowedLocationIds:['madriguera','maadaam']};
+ const review=planOrderInvoiceMatchV114(base);assert.equal(review.requiresLocationReview,true);assert.equal(review.rows[0].status,'location_review');
+ const verified=planOrderInvoiceMatchV114({...base,verifiedOrderIds:['bar','kitchen']});assert.equal(verified.requiresLocationReview,false);assert.equal(verified.rows[0].status,'exact_candidate');assert.equal(verified.rows[0].candidates[0].costCenterId,'barra');assert.equal(verified.rows[1].candidates[0].costCenterId,'cocina');assert.equal(verified.rows[2].status,'non_merchandise');
+ assert.equal(verified.automaticMutation,false);
+ assert.throws(()=>planOrderInvoiceMatchV114({...base,allowedLocationIds:['madriguera'],verifiedOrderIds:['coffee']}),/UNAUTHORIZED/);
+ const noRef=planOrderInvoiceMatchV114({...base,allowedLocationIds:['madriguera']});assert.equal(noRef.rows[0].status,'reference_review');
+ const foreign={...orders[0],id:'foreign',tenantId:'other'};
+ assert.throws(()=>planOrderInvoiceMatchV114({...base,orders:[...orders,foreign],verifiedOrderIds:['foreign']}),/UNAUTHORIZED/);
+ const ambiguous=planOrderInvoiceMatchV114({...base,orders:[orders[0],order('other','madriguera','cocina','001')],verifiedOrderIds:['bar','other']});assert.equal(ambiguous.rows[0].status,'allocation_review');
+});
+test('zero reception requires explicit resolution, not billed cannot request fiscal credit, no invoice stays pending evidence',()=>{
+ const base={orderedPhysicalUnits:12,previousReceivedPhysicalUnits:0,receivedPhysicalUnits:0};
+ assert.throws(()=>planReceiptShortfallV114(base),/RESOLUTION_REQUIRED/);
+ const delivery=planReceiptShortfallV114({...base,billedPhysicalUnits:12,resolution:'later_delivery',dueDate:'2026-12-08'});assert.equal(delivery.receivedPhysicalUnits,0);assert.equal(delivery.pendingPhysicalUnits,12);assert.equal(delivery.commitment.state,'awaiting_delivery');
+ assert.equal(planReceiptShortfallV114({...base,billedPhysicalUnits:12,resolution:'credit_note'}).commitment.state,'awaiting_credit_note');
+ assert.equal(planReceiptShortfallV114({...base,resolution:'credit_note'}).commitment.state,'awaiting_invoice_evidence');
+ assert.throws(()=>planReceiptShortfallV114({...base,billedPhysicalUnits:0,resolution:'credit_note'}),/NOT_BILLED/);
+ assert.throws(()=>planReceiptShortfallV114({...base,billedPhysicalUnits:5,resolution:'credit_note'}),/SPLIT_BILLED/);
+ assert.equal(planReceiptShortfallV114({...base,previousReceivedPhysicalUnits:5,receivedPhysicalUnits:7}).status,'complete');
+ assert.throws(()=>planReceiptShortfallV114({...base,receivedPhysicalUnits:13}),/EXCEEDS_ORDER/);
+});
+test('seller sharing uses configured phone and external-safe order text, never private PDF URL or credentials',()=>{
+ assert.equal(normalizeSellerPhone('+56 9 1234 5678'),'56912345678');
+ assert.equal(normalizeSellerPhone('9 1234 5678'),'56912345678');
+ assert.equal(normalizeSellerPhone('0056 9 1234 5678'),'56912345678');
+ assert.equal(normalizeSellerPhone('1234'),null);assert.equal(normalizeSellerPhone('https://evil.test'),null);
+ const order={id:'o',folio:'F-001',status:'sent',locationName:'Madriguera San Pedro',costCenterName:'Barra',deliveryDate:'2026-12-08',notes:'Entregar en recepción',contextNote:'Interno confidencial',pdfKey:'private-key',items:[{description:'Agua & limón',quantityOrdered:3,orderUnit:'CAJA',unitsPerOrderUnit:6,expectedGrossUnitPrice:123456}]};
+ const msg=buildSellerOrderMessage(order),draft=sellerWhatsAppDraft(order,'+56 9 1234 5678');
+ assert.ok(msg.includes('3 CAJA × 6'));assert.ok(msg.includes('Madriguera San Pedro'));assert.ok(!msg.includes('Interno confidencial'));assert.ok(!msg.includes('123456'));assert.ok(!msg.includes('private-key'));
+ assert.equal(new URL(draft.url).hostname,'wa.me');assert.equal(new URL(draft.url).searchParams.get('text'),msg);
+ assert.throws(()=>sellerWhatsAppDraft(order,''),/teléfono válido/);
+ assert.throws(()=>buildSellerOrderMessage({...order,status:'draft'}),/emitido/);
+ const long=sellerWhatsAppDraft({...order,items:Array.from({length:300},()=>order.items[0])},'912345678');assert.equal(long.mode,'attach_pdf_manually');
+});
