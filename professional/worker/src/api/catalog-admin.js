@@ -76,8 +76,8 @@ export async function updateSupplierIdentity(request, env, actor, supplierId) {
     logoSize: Math.max(24, Math.min(96, Number(body.logoSize ?? current.identity?.logoSize ?? 44) || 44))
   };
   await verifySupplierLogo(env, actor, identity.logoKey);
-  await env.DB.prepare('UPDATE suppliers SET settings_json = ?, updated_at = ? WHERE id = ? AND org_id = ?')
-    .bind(JSON.stringify({...current, identity}), nowIso(), supplierId, actor.orgId).run();
+  await env.DB.prepare("UPDATE suppliers SET settings_json = json_set(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.identity',json(?)), updated_at = ? WHERE id = ? AND org_id = ?")
+    .bind(JSON.stringify(identity), nowIso(), supplierId, actor.orgId).run();
   await writeAudit(env, actor, request, 'supplier.identity_update', 'supplier', supplierId, {
     logoConfigured: Boolean(identity.logoKey), logoSize: identity.logoSize
   });
