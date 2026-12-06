@@ -192,3 +192,88 @@ test('bounded 500-line synthetic cost reconstruction and 60-document training be
  const docs=Array.from({length:60},(_,i)=>{const a=1000+100*i,b=2000+100*(i%7);const l=[line('a',a,1+i%4,3),line('b',b,2,5)];return doc('large'+(i+1),l,[freight((a+b)/10,{taxes:{IVA:0},explicitShares:{a:{netClp:a/10,taxes:{IVA:0}},b:{netClp:b/10,taxes:{IVA:0}}}})])});
  const t=performance.now(),fit=learnCommercialModels(docs);assert.ok(fit.usableDocuments===60);console.log(JSON.stringify({benchmark:'synthetic 60-document fitting',elapsedMs:Number((performance.now()-t).toFixed(3)),documents:60,modelLevel:fit.level}));
 });
+
+import {attributeReceiptLineV114} from '../../worker/src/commercial-receipt-attribution-v114.js';
+import {loadReviewedManualCommercialV114,planCommercialLearningV114} from '../../worker/src/commercial-evidence-service-v114.js';
+import {buildCommercialMetricsV114} from '../../worker/src/commercial-metrics-v114.js';
+
+test('multi-order partial receipt allocation conserves each fiscal component, replays and blocks excess',()=>{
+ const d=ccu(),reconstruction=reconstructCosts(d,{f:fixedBox});
+ const lineId='445433';
+ const base={scope:d.scope,documentId:d.documentId,sourceHash:d.sourceHash,lineId};
+ const links=[{...base,orderId:'o1',productId:'p',physicalUnits:3},{...base,orderId:'o2',productId:'p',physicalUnits:1}];
+ const context={projection:d,reconstruction,lineId,links};
+ const request=(receiptId,orderId,physicalUnits)=>({receiptId,orderId,productId:'p',physicalUnits,receiptRevision:1});
+ const a=attributeReceiptLineV114({...context,request:request('r1','o1',1)});
+ assert.equal(a.remainingPhysicalUnits,3);assert.equal(a.expectedLedgerSequence,0);
+ const b=attributeReceiptLineV114({...context,prior:[a.snapshot],request:request('r2','o2',1)});
+ const c=attributeReceiptLineV114({...context,prior:[a.snapshot,b.snapshot],request:request('r3','o1',2)});
+ const ledger=[a.snapshot,b.snapshot,c.snapshot],rec=reconstruction.lines[0];
+ assert.equal(c.remainingPhysicalUnits,0);
+ assert.equal(ledger.reduce((n,x)=>n+x.allocated.grossClp,0),rec.grossClp);
+ for(const [k,v] of Object.entries(rec.taxes))assert.equal(ledger.reduce((n,x)=>n+(x.allocated.taxes[k]||0),0),v);
+ assert.equal(ledger.reduce((n,x)=>n+x.allocated.charges[0].netClp,0),2000);
+ assert.equal(attributeReceiptLineV114({...context,prior:ledger,request:request('r1','o1',1)}).status,'replayed');
+ assert.throws(()=>attributeReceiptLineV114({...context,prior:ledger,request:request('r1','o1',2)}),/REPLAY_CONFLICT/);
+ assert.throws(()=>attributeReceiptLineV114({...context,prior:[a.snapshot],request:request('r4','o2',2)}),/EXCEEDS_LINK/);
+ assert.throws(()=>attributeReceiptLineV114({...context,links:[{...links[0],scope:{...scope,tenantId:'other'}}],request:request('r1','o1',1)}),/INVALID_VERIFIED_LINK/);
+ assert.throws(()=>attributeReceiptLineV114({...context,prior:[{...a.snapshot,sourceHash:'other'}],request:request('r2','o2',1)}),/STALE_OR_FOREIGN/);
+ const altered=clone(a.snapshot);altered.allocated.grossClp++;
+ assert.throws(()=>attributeReceiptLineV114({...context,prior:[altered],request:request('r2','o2',1)}),/LEDGER_SNAPSHOT_MISMATCH/);
+ assert.throws(()=>attributeReceiptLineV114({...context,links:[{...links[0],physicalUnits:5}],request:request('r1','o1',1)}),/ORDER_LINKS_EXCEED/);
+ assert.throws(()=>attributeReceiptLineV114({...context,request:request('r1','o1',.0000001)}),/INVALID_PHYSICAL/);
+});
+test('partial allocation preserves signed discounts and fractional quantities without lost pesos',()=>{
+ const l=line('a',1001,1,2.5);
+ const discount={id:'d',kind:'discount',netClp:101,taxes:{IVA:19},explicitShares:{a:{netClp:101,taxes:{IVA:19}}}};
+ const d=doc('fraction1',[l],[discount]),reconstruction=reconstructCosts(d);
+ assert.equal(reconstruction.status,'reconciled');
+ const links=[{scope:d.scope,documentId:d.documentId,sourceHash:d.sourceHash,lineId:'a',orderId:'o',productId:'p',physicalUnits:2.5}];
+ const ctx={projection:d,reconstruction,lineId:'a',links};
+ const req=(id,q)=>({receiptId:id,receiptRevision:1,orderId:'o',productId:'p',physicalUnits:q});
+ const a=attributeReceiptLineV114({...ctx,request:req('r1',.75)});
+ const b=attributeReceiptLineV114({...ctx,prior:[a.snapshot],request:req('r2',1.75)});
+ assert.equal(b.remainingPhysicalUnits,0);
+ assert.equal(a.snapshot.allocated.grossClp+b.snapshot.allocated.grossClp,reconstruction.lines[0].grossClp);
+ assert.equal(a.snapshot.allocated.charges[0].netClp+b.snapshot.allocated.charges[0].netClp,-101);
+});
+test('manual reviewed original is source-bound and does not require SII or trust derived/synthetic input',async()=>{
+ const d=ccu(),identity={issuerRut:scope.supplierRut,buyerRut:scope.buyerRut,documentType:'33',folio:'42'};
+ const ref='manual-original-42';
+ const original={...d,documentId:JSON.stringify([scope.supplierRut,scope.buyerRut,'33','42']),sourceDocumentRef:ref,source:'manual'};
+ const evidence={originalKind:'original_pdf',status:'reviewed',reviewedBy:'reviewer',reviewedAt:'2026-12-04T12:00:00Z',ref,sourceHash:original.sourceHash,scope,identity,projection:original};
+ const args={actor:{orgId:scope.tenantId,userId:'receiver'},scope,ref,resolveReviewedOriginal:async()=>evidence};
+ const result=await loadReviewedManualCommercialV114(args);
+ assert.equal(result.document.source,'reviewed_original');assert.equal(result.integrity.balanced,true);
+ assert.equal(reconstructCosts(result.document,{f:fixedBox}).lines[0].grossClp,103736);
+ await assert.rejects(loadReviewedManualCommercialV114({...args,actor:{orgId:'other',userId:'receiver'}}),/SCOPE_DENIED/);
+ for(const patch of [{originalKind:'derived_xml'},{status:'pending'},{scope:{...scope,buyerRut:'99999999-9'}}]){
+  await assert.rejects(loadReviewedManualCommercialV114({...args,resolveReviewedOriginal:async()=>({...evidence,...patch})}),/REVIEWED_ORIGINAL/);
+ }
+ await assert.rejects(loadReviewedManualCommercialV114({...args,resolveReviewedOriginal:async()=>({...evidence,projection:{...original,source:'synthetic'}})}),/PROJECTION_MISMATCH/);
+ await assert.rejects(loadReviewedManualCommercialV114({...args,resolveReviewedOriginal:async()=>({...evidence,sourceHash:'changed'})}),/PROJECTION_MISMATCH/);
+});
+test('incremental evidence planning rejects duplicates and synthetic data, proposes without mutation, flags tariff drift',()=>{
+ // All documents here are fixtures; reviewed_original exercises the trusted service branch only.
+ const data=netExamples('reviewed_original');
+ const plan=planCommercialLearningV114({scope,newDocument:data[4],history:data.slice(0,4)});
+ assert.equal(plan.action,'propose_for_review');assert.equal(plan.automaticMutation,false);assert.equal(plan.proposal.documentRefs.length,5);
+ assert.throws(()=>planCommercialLearningV114({scope,newDocument:data[0],history:[data[0]]}),/DUPLICATE/);
+ assert.throws(()=>planCommercialLearningV114({scope,newDocument:ccu(),history:[]}),/UNAUTHORIZED/);
+ assert.throws(()=>planCommercialLearningV114({scope,newDocument:{...data[0],scope:{...scope,tenantId:'foreign'}},history:[]}),/UNAUTHORIZED/);
+ const d=ccu(),changed=doc('ccu2',d.lines,[freight(2300)],{source:'reviewed_original'});
+ const skill={id:'rule',scope,version:1,kind:'freight',state:'automated',approvedBy:'approver',validFrom:'2026-01-01',model:fixedBox,report:{synthetic:false,level:'validated',ambiguous:false,trainingIds:['a','b','c'],validationIds:['d','e'],selected:fixedBox}};
+ const drift=planCommercialLearningV114({scope,newDocument:changed,history:[],skills:[skill]});
+ assert.equal(drift.action,'review_existing_rule');assert.equal(drift.anomalies[0].classification,'possible_tariff_change');assert.equal(drift.automaticMutation,false);
+});
+test('commercial metrics expose real denominators, drilldown identities and reject foreign or duplicate records',()=>{
+ const other={...scope,supplierRut:'77777777-7'};
+ const input={scope:{tenantId:scope.tenantId,buyerRut:scope.buyerRut},providers:[{scope},{scope:other}],skills:[{id:'s1',scope,version:1,state:'automated'},{id:'s2',scope:other,version:2,state:'in_review'}],
+ documents:[{scope,documentId:'d1',sourceHash:'h1',status:'reconciled',automatic:true,processingMs:5},{scope:other,documentId:'d2',sourceHash:'h2',status:'needs_review',automatic:false,processingMs:20,anomalies:[{reason:'tariff_mismatch'}]}],
+ observations:[{scope,id:'o1',validation:'validated',recommendedGrossUnitClp:100,confirmedGrossUnitClp:100},{scope,id:'o2',validation:'pending_review',recommendedGrossUnitClp:100,confirmedGrossUnitClp:120}]};
+ const m=buildCommercialMetricsV114(input);
+ assert.deepEqual(m.providersLearned.ids,[scope.supplierRut]);assert.deepEqual(m.providersPending.ids,[other.supplierRut]);assert.deepEqual(m.documentsHumanReview.ids,['d2']);assert.equal(m.correctionRate,.5);assert.equal(m.validatedMaeClp,0);assert.equal(m.processing.p95Ms,20);assert.equal(m.manualTimeSavedMs,null);assert.deepEqual(m.tariffChanges.ids,['d2']);
+ const empty=buildCommercialMetricsV114({...input,providers:[],skills:[],documents:[],observations:[]});assert.equal(empty.correctionRate,null);assert.equal(empty.validatedMaeClp,null);
+ assert.throws(()=>buildCommercialMetricsV114({...input,documents:[input.documents[0],input.documents[0]]}),/DUPLICATE/);
+ assert.throws(()=>buildCommercialMetricsV114({...input,documents:[{...input.documents[0],scope:{...scope,tenantId:'foreign'}}]}),/SCOPE_DENIED/);
+});
