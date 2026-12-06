@@ -55,3 +55,21 @@ export function planReceiptShortfallV114({orderedPhysicalUnits,previousReceivedP
  if(resolution==='credit_note'&&billedMissing!==null&&billedMissing!==missing)throw Error('SPLIT_BILLED_AND_UNBILLED_SHORTFALL');
  return {status:'pending',receivedPhysicalUnits,pendingPhysicalUnits:missing/1e6,commitment:{kind:resolution,dueDate,state:resolution==='credit_note'?(billedMissing===null?'awaiting_invoice_evidence':'awaiting_credit_note'):'awaiting_delivery',physicalUnits:missing/1e6,billedMissingPhysicalUnits:billedMissing===null?null:billedMissing/1e6},automaticMutation:false};
 }
+
+// Pure transition for an already persisted commitment; canonical service must
+// validate the original invoice, actual receipt or credit note and CAS the revision.
+// A credit never creates inventory movement; a later delivery never creates a fiscal credit.
+export function planShortfallSettlementV114({commitment,evidence,expectedRevision}){
+ if(!commitment||!id(commitment.id)||!id(commitment.tenantId)||!id(commitment.orderId)||!id(commitment.orderLineId)||!Number.isSafeInteger(commitment.revision)||commitment.revision<1||commitment.revision!==expectedRevision||!['awaiting_delivery','awaiting_credit_note'].includes(commitment.state))throw Error('COMMITMENT_REVISION_OR_STATE_CONFLICT');
+ if(!evidence||!id(evidence.id)||evidence.verified!==true||evidence.tenantId!==commitment.tenantId||evidence.orderId!==commitment.orderId||evidence.orderLineId!==commitment.orderLineId||!bounded(commitment.settlementIds,1000)||new Set(commitment.settlementIds).size!==commitment.settlementIds.length)throw Error('UNVERIFIED_SETTLEMENT_EVIDENCE');
+ if(commitment.settlementIds.includes(evidence.id))throw Error('SETTLEMENT_ALREADY_APPLIED');
+ if(commitment.settlementIds.length>=1000)throw Error('SETTLEMENT_WINDOW_EXHAUSTED');
+ const outstanding=qty(commitment.outstandingPhysicalUnits),settled=qty(evidence.physicalUnits);
+ if(!settled||settled>outstanding)throw Error('SETTLEMENT_EXCEEDS_PENDING');
+ if(commitment.state==='awaiting_delivery'){
+  if(evidence.kind!=='receipt'||!id(evidence.receiptId))throw Error('PHYSICAL_RECEIPT_REQUIRED');
+ }else{
+  if(evidence.kind!=='credit_note'||evidence.documentType!=='61'||!id(evidence.creditDocumentId)||!id(commitment.originalInvoiceId)||evidence.originalInvoiceId!==commitment.originalInvoiceId||evidence.fiscalAllocationVerified!==true)throw Error('REFERENCED_CREDIT_NOTE_REQUIRED');
+ }
+ return {version:1,commitmentId:commitment.id,expectedRevision,newRevision:expectedRevision+1,evidenceId:evidence.id,settledPhysicalUnits:settled/1e6,outstandingPhysicalUnits:(outstanding-settled)/1e6,state:outstanding===settled?'resolved':commitment.state,inventoryMutation:false,financeMutation:false,automaticMutation:false};
+}
