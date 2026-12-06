@@ -310,3 +310,18 @@ test('receipt attribution event connects reconciled source, validated observatio
  assert.throws(()=>buildAcquisitionCostAttributionEventV1({...args,observation:{...observation,physicalUnits:3}}),/QUANTITY_MISMATCH/);
  assert.throws(()=>buildAcquisitionCostAttributionEventV1({...args,observation:{...observation,validation:'pending_review'}}),/REQUIRES_RECONCILED/);
 });
+
+test('1000 deterministic partitions conserve every fiscal peso across two orders',()=>{
+ const d=ccu(),reconstruction=reconstructCosts(d,{f:fixedBox}),lineId='445433';
+ const base={scope:d.scope,documentId:d.documentId,sourceHash:d.sourceHash,lineId,productId:'p'};
+ const ctx={projection:d,reconstruction,lineId,links:[{...base,orderId:'o1',physicalUnits:2},{...base,orderId:'o2',physicalUnits:2}]};
+ for(let i=1;i<=1000;i++){
+  const q=(i%999+1)/1000,prior=[];
+  const requests=[['r1','o1',q],['r2','o2',2],['r3','o1',Number((2-q).toFixed(3))]].map(([receiptId,orderId,physicalUnits])=>({receiptId,receiptRevision:1,orderId,productId:'p',physicalUnits}));
+  for(const request of requests)prior.push(attributeReceiptLineV114({...ctx,prior,request}).snapshot);
+  const sum=f=>prior.reduce((n,x)=>n+f(x.allocated),0);
+  assert.equal(sum(x=>x.grossClp),103736);assert.equal(sum(x=>x.netClp),69346);
+  assert.equal(sum(x=>x.taxes.IVA),13176);assert.equal(sum(x=>x.taxes.ILA),21214);assert.equal(sum(x=>x.charges[0].netClp),2000);
+  assert.equal(attributeReceiptLineV114({...ctx,prior,request:requests[0]}).status,'replayed');
+ }
+});
