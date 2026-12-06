@@ -278,7 +278,7 @@ test('commercial metrics expose real denominators, drilldown identities and reje
  assert.throws(()=>buildCommercialMetricsV114({...input,documents:[{...input.documents[0],scope:{...scope,tenantId:'foreign'}}]}),/SCOPE_DENIED/);
 });
 
-import {buildCommercialTransitionRequestV114,renderCommercialMetricPanel} from '../web/commercial-learning-v114.js';
+import {buildCommercialTransitionRequestV114,renderCommercialMetricPanel} from '../web/commercial-learning-ui-v114.js';
 test('administrative UI uses server permission hints, revision-bound commands and evidence-backed drilldowns',()=>{
  const skill={id:'skill<1>',version:3,scope,kind:'freight',state:'validated',validFrom:'2026-12-01',report:{synthetic:false,trainingIds:['a','b','c'],validationIds:['d','e'],candidates:[]},model:fixedBox};
  const allowedActions={[skill.id]:['approve','review','rollback']};
