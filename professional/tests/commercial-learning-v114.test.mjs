@@ -277,3 +277,21 @@ test('commercial metrics expose real denominators, drilldown identities and reje
  assert.throws(()=>buildCommercialMetricsV114({...input,documents:[input.documents[0],input.documents[0]]}),/DUPLICATE/);
  assert.throws(()=>buildCommercialMetricsV114({...input,documents:[{...input.documents[0],scope:{...scope,tenantId:'foreign'}}]}),/SCOPE_DENIED/);
 });
+
+import {buildCommercialTransitionRequestV114,renderCommercialMetricPanel} from '../web/commercial-learning-v114.js';
+test('administrative UI uses server permission hints, revision-bound commands and evidence-backed drilldowns',()=>{
+ const skill={id:'skill<1>',version:3,scope,kind:'freight',state:'validated',validFrom:'2026-12-01',report:{synthetic:false,trainingIds:['a','b','c'],validationIds:['d','e'],candidates:[]},model:fixedBox};
+ const allowedActions={[skill.id]:['approve','review','rollback']};
+ const metrics=buildCommercialMetricsV114({scope:{tenantId:scope.tenantId,buyerRut:scope.buyerRut},providers:[{scope}],skills:[skill],documents:[],observations:[]});
+ const html=renderCommercialAdmin([skill],{allowedActions,metrics});
+ assert.ok(html.includes('data-commercial-transition="skill&lt;1&gt;"'));assert.ok(!html.includes('value="obsolete"'));
+ assert.ok(html.includes('data-commercial-metric="providersLearned"'));assert.ok(!html.includes('data-commercial-transition="skill<1>"'));
+ assert.ok(!renderCommercialAdmin([skill]).includes('data-commercial-transition'));
+ assert.ok(!renderCommercialAdmin([{...skill,report:{...skill.report,synthetic:true}}],{allowedActions}).includes('value="approve"'));
+ assert.ok(renderCommercialMetricPanel(metrics).includes('Sin evidencia'));
+ const args={skill,allowed:allowedActions[skill.id],reason:' verificación ',commandKey:'key-1',action:'rollback',targetRevision:2};
+ assert.deepEqual(buildCommercialTransitionRequestV114(args),{skillId:skill.id,expectedRevision:3,action:'rollback',reason:'verificación',targetRevision:2,commandKey:'key-1'});
+ assert.throws(()=>buildCommercialTransitionRequestV114({...args,targetRevision:3}),/versión anterior/);
+ assert.throws(()=>buildCommercialTransitionRequestV114({...args,action:'obsolete'}),/inválida/);
+ assert.throws(()=>buildCommercialTransitionRequestV114({...args,skill:{...skill,report:{synthetic:true}},action:'approve'}),/inválida/);
+});
