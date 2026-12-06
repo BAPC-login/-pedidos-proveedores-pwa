@@ -44,6 +44,18 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('catalog')});
     await page.locator('#v32CatalogContent .v32-product-card').first().waitFor({state:'visible',timeout:30000});
     await page.locator('#v32NewProduct').click();await page.getByRole('heading',{name:'Nuevo producto'}).waitFor({state:'visible'});
+    if(process.env.NUVASTO_LOCAL_ONLY==='1'){
+      const original=await page.evaluate(()=>document.documentElement.dataset.theme);
+      for(const theme of ['dark','light','dark']){
+        await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=value},theme);
+        if(theme==='dark'){
+          await page.waitForFunction(()=>{const node=document.querySelector('#modalBody input[name="name"]');return node&&getComputedStyle(node).backgroundColor==='rgb(41, 41, 46)'},{},{timeout:4000});
+          const colors=await page.locator('#modalBody').evaluate(node=>({bg:getComputedStyle(node).backgroundColor,input:getComputedStyle(node.querySelector('input[name="name"]')).backgroundColor,text:getComputedStyle(node.querySelector('input[name="name"]')).color,label:getComputedStyle(node.querySelector('.field>span')).color}));
+          assert.equal(colors.bg,'rgb(24, 24, 27)');assert.equal(colors.input,'rgb(41, 41, 46)');assert.equal(colors.text,'rgb(245, 245, 247)');assert.equal(colors.label,'rgb(212, 212, 220)');
+        }
+      }
+      await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=''},original);
+    }
     const newName='QA producto navegador '+Date.now();
     await page.locator('#modalBody input[name="name"]').fill(newName);
     await page.locator('#modalBody select[name="supplierId"]').selectOption({index:1});
@@ -54,7 +66,45 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.locator('#v32CatalogContent .v32-product-card').filter({hasText:newName}).waitFor({state:'visible',timeout:30000});
     await page.locator('#v32CatalogSearch').fill('');
     await page.locator('[data-v32-view="matrix"]').click();await page.locator('.v32-matrix').waitFor({state:'visible'});
+    if(process.env.NUVASTO_LOCAL_ONLY==='1'){
+      const route='**/api/catalog/matrix';
+      await page.route(route,async interception=>{
+        const response=await interception.fetch(),payload=await response.json();
+        const product=payload.products[0],supplier=payload.suppliers[0];
+        assert.ok(product&&supplier);
+        payload.products=[...payload.products,...Array.from({length:80},(_,i)=>({...product,id:'synthetic-scroll-'+i,name:'QA scroll '+String(i).padStart(3,'0')}))];
+        payload.suppliers=[...payload.suppliers,...Array.from({length:12},(_,i)=>({...supplier,id:'synthetic-supplier-'+i,name:'QA proveedor '+i}))];
+        await interception.fulfill({response,json:payload});
+      });
+      await page.evaluate(async()=>{const {renderCatalogV32}=await import('/app-catalog.js');await renderCatalogV32()});
+      await page.locator('.v81-matrix-scroll').waitFor({state:'visible'});
+      const before=await page.locator('.v32-matrix tbody tr').count();
+      assert.ok(before>=32);
+      const scroll=await page.locator('.v81-matrix-scroll').evaluate(el=>{el.scrollLeft=400;return{left:el.scrollLeft,width:el.clientWidth,total:el.scrollWidth}});
+      assert.ok(scroll.total>scroll.width&&scroll.left>0,'matrix horizontal scrolling');
+      await page.locator('#v81LoadMore').scrollIntoViewIfNeeded();
+      await page.waitForFunction(n=>document.querySelectorAll('.v32-matrix tbody tr').length>n,before);
+      assert.ok(await page.locator('.v81-matrix-scroll').evaluate(el=>el.scrollLeft)>0,'append preserves horizontal offset');
+      assert.ok(await page.locator('.v32-matrix tbody tr').count()>32,'later products must be appended');
+      await page.unroute(route);
+      await page.evaluate(async()=>{const {renderCatalogV32}=await import('/app-catalog.js');await renderCatalogV32()});
+      await page.locator('.v81-matrix-scroll').waitFor({state:'visible'});
+    }
     await page.locator('[data-v32-view="list"]').click();await page.locator('[data-v32-suppliers]').first().click();await page.locator('[data-v32-supplier-link]').first().waitFor({state:'visible'});await page.locator('#modalClose').click();
+    if(process.env.NUVASTO_LOCAL_ONLY==='1'){
+      await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('orders')});
+      const more=page.locator('[data-v114-order-more]').first();
+      await more.waitFor({state:'visible',timeout:30000});
+      const card=more.locator('xpath=ancestor::article[1]');
+      await more.click();await page.locator('#modal .v114-order-choices').waitFor({state:'visible'});
+      const labels=await page.locator('#modal [data-v114-choice]').allTextContents();
+      assert.ok(labels.length>0);assert.ok(labels.every(l=>!['Ver detalle','Observación interna','Vista previa PDF','Recepcionar','Colaboración interna','Documentos','Compartir PDF'].includes(l.trim())));
+      await page.locator('#modalClose').click();
+      await card.locator('[data-v32-order-primary]').click();
+      await page.locator('#modal .v114-order-choices').waitFor({state:'visible'});
+      assert.deepEqual(await page.locator('#modal [data-v114-choice]').allTextContents(),['Ver pedido / detalle','Recepcionar']);
+      await page.locator('#modalClose').click();
+    }
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('audit')});
     await page.locator('#v113AuditConfig').click();await page.locator('#v113AuditConfig.primary').waitFor({state:'visible'});
     const owners=await page.evaluate(async()=>{const router=await import('/app-router.js');return router.registeredRouteOwners()});
