@@ -76,6 +76,7 @@ export function attributeReceiptLineV114({projection,reconstruction,lineId,links
   if(['receiptRevision','orderId','productId','physicalUnits'].some(k=>existing[k]!==request[k]))throw Error('RECEIPT_REPLAY_CONFLICT');
   return {status:'replayed',snapshot:existing,remainingPhysicalUnits:number(total-consumed),expectedLedgerSequence:prior.length};
  }
+ if(prior.length>=1000)throw Error('ATTRIBUTION_WINDOW_EXHAUSTED');
  const snapshot=accept(request,prior.length+1);
  return {status:'attributed',snapshot,remainingPhysicalUnits:number(total-consumed),expectedLedgerSequence:prior.length};
 }
