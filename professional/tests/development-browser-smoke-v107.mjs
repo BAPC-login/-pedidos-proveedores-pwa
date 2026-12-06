@@ -96,8 +96,23 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     }
     await page.locator('[data-v32-view="list"]').click();await page.locator('[data-v32-suppliers]').first().click();await page.locator('[data-v32-supplier-link]').first().waitFor({state:'visible'});await page.locator('#modalClose').click();
     if(process.env.NUVASTO_LOCAL_ONLY==='1'){
-      await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('orders')});
-      const more=page.locator('[data-v114-order-more]').first();
+      // Use the actual local command API to create an active emitted order. Earlier QA closes its fixtures.
+      const login=await fetch(base+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})}).then(r=>r.json());
+      assert.ok(login.token);
+      const call=async(path,method='GET',json,headers={})=>{
+        const r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+login.token,...(json?{'Content-Type':'application/json'}:{}),...headers},body:json?JSON.stringify(json):undefined});
+        const payload=await r.json();assert.ok(r.ok&&payload.ok!==false,method+' '+path+' '+r.status+' '+(payload.error||''));return payload;
+      };
+      assert.equal((await call('/api/me')).organization?.name,'Nuvasto QA');
+      const [locations,centers,products,suppliers]=await Promise.all(['/api/locations','/api/cost-centers','/api/products','/api/suppliers?active=all'].map(p=>call(p)));
+      const location=locations.locations.find(x=>x.name==='Laboratorio'),center=centers.costCenters.find(x=>x.locationId===location?.id&&x.name==='E2E'),supplier=suppliers.suppliers.find(x=>x.name==='Proveedor E2E'),product=products.products.find(x=>x.name==='Producto E2E'),relation=product?.suppliers.find(x=>x.supplierId===supplier?.id);
+      assert.ok(location?.id&&center?.id&&relation?.id);
+      const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Santiago'}).format(new Date());
+      const batch=(await call('/api/order-batches/v2','POST',{locationId:location.id,costCenterId:center.id,deliveryMode:'all',deliveryDate:today,notes:'QA nota visible solo en detalle',items:[{supplierProductId:relation.id,quantity:1,orderUnit:relation.orderUnit||'UNIDAD',unitsPerOrderUnit:Number(relation.unitsPerOrderUnit||1)}]},{'Idempotency-Key':'qa-menu-'+label+'-'+Date.now()})).batch;
+      await call('/api/order-batches/'+encodeURIComponent(batch.batchId)+'/emit','POST',{});
+      const orderId=batch.orders[0].id;
+      await page.evaluate(async()=>{sessionStorage.removeItem('nuvasto:v32:filters:orders');const {openRoute}=await import('/app-router.js');await openRoute('orders')});
+      const more=page.locator('[data-v114-order-more="'+orderId+'"]');
       await more.waitFor({state:'visible',timeout:30000});
       const card=more.locator('xpath=ancestor::article[1]');
       await more.click();await page.locator('#modal .v114-order-choices').waitFor({state:'visible'});
