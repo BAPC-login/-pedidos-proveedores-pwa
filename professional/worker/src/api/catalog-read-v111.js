@@ -19,10 +19,12 @@ export async function readCatalog(env,actor,url,{paged=false}={}){
   if(q){where.push("(p.name LIKE '%'||?||'%' COLLATE NOCASE OR p.brand LIKE '%'||?||'%' COLLATE NOCASE OR p.barcode LIKE '%'||?||'%')");args.push(q,q,q)}
   if(supplier){where.push('EXISTS(SELECT 1 FROM supplier_products sp WHERE sp.org_id=p.org_id AND sp.product_id=p.id AND sp.supplier_id=? AND sp.active=1)');args.push(supplier)}
   const visible=all?'':' AND instr(\',\'||?||\',\',\',\'||cc.location_id||\',\')>0';
-  if(center){where.push('EXISTS(SELECT 1 FROM product_cost_centers pc JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id WHERE pc.org_id=p.org_id AND pc.product_id=p.id AND pc.cost_center_id=? AND cc.active=1'+visible+')');args.push(center);if(!all)args.push(scopeText)}
-  if(!all){where.push('EXISTS(SELECT 1 FROM product_cost_centers pc JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id WHERE pc.org_id=p.org_id AND pc.product_id=p.id AND cc.active=1'+visible+')');args.push(scopeText)}
+  if(center){where.push('EXISTS(SELECT 1 FROM product_cost_centers pc INDEXED BY sqlite_autoindex_product_cost_centers_1 CROSS JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id WHERE pc.org_id=p.org_id AND pc.product_id=p.id AND pc.cost_center_id=? AND cc.active=1'+visible+')');args.push(center);if(!all)args.push(scopeText)}
+  if(!all){where.push('EXISTS(SELECT 1 FROM product_cost_centers pc INDEXED BY sqlite_autoindex_product_cost_centers_1 CROSS JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id WHERE pc.org_id=p.org_id AND pc.product_id=p.id AND cc.active=1'+visible+')');args.push(scopeText)}
   // One statement = one snapshot. Materialize once, then use existing product indexes
   // and force selected -> relation -> dimension lookup order. No Cartesian joins.
+  // The existing PRIMARY KEY(product_id,cost_center_id) from migration 0005
+  // must drive center lookups; the org-leading index otherwise scans the tenant per product.
   // Return individual tagged rows, not a potentially oversized aggregate JSON value.
   const sql=`WITH selected AS MATERIALIZED (
     SELECT p.id,p.name,p.brand,p.variant,p.content_value,p.content_unit,p.base_unit,p.barcode,p.active,p.category_id,c.name category_name,c.sort_order
@@ -35,7 +37,7 @@ export async function readCatalog(env,actor,url,{paged=false}={}){
     ORDER BY p.id,sp.id LIMIT ?
   ), center_rows AS (
     SELECT pc.product_id,cc.id,cc.location_id,cc.name,cc.code,l.name location_name
-    FROM selected p CROSS JOIN product_cost_centers pc ON pc.product_id=p.id AND pc.org_id=?
+    FROM selected p CROSS JOIN product_cost_centers pc INDEXED BY sqlite_autoindex_product_cost_centers_1 ON pc.product_id=p.id AND pc.org_id=?
     CROSS JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id AND cc.active=1
     CROSS JOIN locations l ON l.id=cc.location_id AND l.org_id=cc.org_id
     WHERE 1=1${visible} ORDER BY p.id,cc.id LIMIT ?
