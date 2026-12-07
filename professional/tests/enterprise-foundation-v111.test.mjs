@@ -10,7 +10,8 @@ import {queryMetrics} from '../worker/src/api/query-metrics-v111.js';
 import {createContext,listContexts,linkContext} from '../worker/src/api/purchase-contexts-v111.js';
 
 const db=new DatabaseSync(':memory:');
-const adapt=(sql,params=[])=>({bind(...values){return adapt(sql,values)},all:async()=>({results:db.prepare(sql).all(...params)}),first:async()=>db.prepare(sql).get(...params),run:async()=>({meta:db.prepare(sql).run(...params)}),sql,params});
+const catalogPlans=[];
+const adapt=(sql,params=[])=>({bind(...values){return adapt(sql,values)},all:async()=>{if(sql.includes('WITH selected AS MATERIALIZED'))catalogPlans.push(db.prepare('EXPLAIN QUERY PLAN '+sql).all(...params));return {results:db.prepare(sql).all(...params)}},first:async()=>db.prepare(sql).get(...params),run:async()=>({meta:db.prepare(sql).run(...params)}),sql,params});
 const env={DB:{prepare:sql=>adapt(sql),batch:async statements=>{db.exec('BEGIN');try{const result=[];for(const statement of statements){result.push(/^\s*(SELECT|WITH|PRAGMA)/i.test(statement.sql)?await statement.all():await statement.run())}db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}}};
 db.exec(`
 CREATE TABLE organizations(id TEXT PRIMARY KEY);
@@ -19,7 +20,11 @@ CREATE TABLE cost_centers(id TEXT PRIMARY KEY,org_id TEXT,location_id TEXT,name 
 CREATE TABLE categories(id TEXT PRIMARY KEY,org_id TEXT,name TEXT,sort_order INTEGER);
 CREATE TABLE products(id TEXT PRIMARY KEY,org_id TEXT,name TEXT,brand TEXT,variant TEXT,content_value REAL,content_unit TEXT,base_unit TEXT,barcode TEXT,active INTEGER,category_id TEXT);
 CREATE TABLE supplier_products(id TEXT PRIMARY KEY,org_id TEXT,product_id TEXT,supplier_id TEXT,supplier_sku TEXT,supplier_name TEXT,order_unit TEXT,units_per_order_unit REAL,minimum_quantity REAL,quantity_multiple REAL,last_gross_unit_price REAL,active INTEGER);
-CREATE TABLE product_cost_centers(org_id TEXT,product_id TEXT,cost_center_id TEXT);
+CREATE TABLE product_cost_centers(org_id TEXT,product_id TEXT,cost_center_id TEXT,PRIMARY KEY(product_id,cost_center_id));
+CREATE INDEX idx_supplier_products_product ON supplier_products(org_id,product_id,active);
+CREATE INDEX idx_supplier_products_supplier ON supplier_products(org_id,supplier_id,active);
+CREATE INDEX idx_product_cost_centers_center ON product_cost_centers(org_id,cost_center_id,product_id);
+CREATE INDEX idx_products_org_active ON products(org_id,active,name);
 CREATE TABLE suppliers(id TEXT PRIMARY KEY,org_id TEXT,name TEXT);
 CREATE TABLE orders(id TEXT PRIMARY KEY,org_id TEXT,location_id TEXT,supplier_id TEXT,status TEXT,emitted_at TEXT,created_at TEXT,gross_total INTEGER);
 CREATE TABLE order_cost_centers(org_id TEXT,order_id TEXT,cost_center_id TEXT);
@@ -51,6 +56,18 @@ const ids=new Set();let cursor='',pageCount=0;
 do{const result=await readCatalog(env,actor,url('limit=100&cursor='+cursor),{paged:true});for(const product of result.products){assert.equal(product.suppliers.length,2);assert.ok(!ids.has(product.id));ids.add(product.id)}cursor=result.page.nextCursor;pageCount++}while(cursor);
 assert.equal(ids.size,1100);assert.equal(pageCount,11);
 assert.equal((await readCatalog(env,actor,url('productId=p1099&limit=1'),{paged:true})).products[0].id,'p1099');
+assert.equal((await readCatalog(env,scoped,url('supplierId=s2&costCenterId=c1&q=Producto&limit=10'),{paged:true})).products.every(p=>p.suppliers.length===1&&p.suppliers[0].supplierId==='s2'&&p.costCenters.every(c=>c.locationId==='l1')),true);
+assert.equal((await readCatalog(env,scoped,url('supplierId=s3'))).products.length,0);
+assert.equal((await readCatalog(env,scoped,url('productId=p1099'))).products.length,0);
+assert.equal((await readCatalog(env,actor,url('productId=other'))).products.length,0);
+assert.ok(catalogPlans.length>=12);
+for(const plan of catalogPlans){
+  const details=plan.map(r=>r.detail);
+  assert.equal(details.filter(d=>d==='MATERIALIZE selected').length,1,details.join('\n'));
+  assert.ok(details.some(d=>/SEARCH sp USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
+  assert.ok(details.some(d=>/SEARCH pc USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
+}
+console.log('Catalog plan gate PASS: single materialization, indexed product relations');
 assert.deepEqual(intersectScopes(['l1'],['*']),['l1']);assert.deepEqual(intersectScopes(['*'],['l2']),['l2']);assert.deepEqual(intersectScopes(['l1'],['l2']),[]);
 assert.equal(signedAmount('61',500),-500);assert.equal(signedAmount('33',500),500);
 await assert.rejects(financeActor(env,scoped,{organizationWide:true}),/alcance/);
