@@ -563,10 +563,17 @@ function validateInvoice(raw, context) {
 }
 
 async function analyze(request, env, origin) {
-  // This HTTP entrypoint is independently protected, including direct deployments.
-  // CORS is browser policy, not authentication.
+  // HTTP requests can only obtain an actor through the session boundary.
   await enforceSessionIdlePolicy(request, env);
   const actor = await authenticate(request, env);
+  return analyzeAuthorizedInvoice(request, env, actor, origin);
+}
+
+// Module-private transport boundary: never exposed as a WorkerEntrypoint or HTTP route.
+// Only trusted server callers may supply the actor resolved by their authorization boundary.
+export async function analyzeAuthorizedInvoice(request, env, actor, origin = 'null') {
+  if (!actor?.orgId || !actor?.userId || actor.organization?.id !== actor.orgId)
+    throw new HttpError(403, 'Organización no autorizada', 'forbidden');
   assertMinimumRole(actor.role, ROLES.RECEIVER);
   if (!env.GEMINI_API_KEY) return json({ok: false, error: 'GEMINI_API_KEY no está configurada', code: 'missing_api_key'}, 503, origin);
   const form = await request.formData();
@@ -597,8 +604,13 @@ async function analyze(request, env, origin) {
   if (!/^image\//.test(invoiceMime) && invoiceMime !== 'application/pdf') return json({ok: false, error: 'Usa una imagen o PDF', code: 'unsupported_type'}, 415, origin);
   const invoiceData = toBase64(await invoice.arrayBuffer());
   const orderData = order instanceof File ? toBase64(await order.arrayBuffer()) : '';
-  const result = await callWithFallbacks(env, actor, invoiceMime, invoiceData, order?.type || 'application/pdf', orderData, context);
-  return json({ok: true, model: result.model, usage: result.usage, comparedOrderPdf: !!orderData, invoice: validateInvoice(result.data, context)}, 200, origin);
+  try {
+    const result = await callWithFallbacks(env, actor, invoiceMime, invoiceData, order?.type || 'application/pdf', orderData, context);
+    return json({ok: true, model: result.model, usage: result.usage, comparedOrderPdf: !!orderData, invoice: validateInvoice(result.data, context)}, 200, origin);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(502, 'No se pudo analizar el documento', 'analysis_failed');
+  }
 }
 
 export default {
