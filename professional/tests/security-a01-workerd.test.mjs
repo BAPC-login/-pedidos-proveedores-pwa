@@ -34,7 +34,7 @@ export default {
         if(!sql.includes('INSERT INTO usage_counters'))return statement;
         return {bind(...args){const bound=statement.bind(...args);return {async run(){
           await bound.run();return {success:true,meta:{}};
-        }}}}};
+        }}}};
       }}};
     }
     const response=await combined.fetch(request,env,ctx);
