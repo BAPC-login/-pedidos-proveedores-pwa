@@ -33,10 +33,12 @@ export function openModal({eyebrow='PEDIDOS PRO',title,subtitle='',body,submitLa
   dialog.dataset.modalSequence=String(sequence);
   frame.noValidate=true;
   frame.dataset.size=size;
+  dialog.dataset.presentation=size==='compact'?'compact':'standard';
   $('#modalEyebrow').textContent=eyebrow;
   $('#modalTitle').textContent=title;
   $('#modalSubtitle').textContent=subtitle;
   $('#modalBody').innerHTML=body;
+  $('#modalFoot').hidden=size==='compact'&&hideSubmit;
   $('#modalFoot').innerHTML=`
     <button class="btn" type="button" data-modal-close>Cancelar</button>
     ${hideSubmit?'':`<button class="btn primary" type="submit" id="modalSubmit">${esc(submitLabel)}</button>`}
