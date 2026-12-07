@@ -105,6 +105,15 @@ async function showReconciliation(order,summary){
 async function showPriceHistory(productId,orderId){const payload=await api(`/api/products/${encodeURIComponent(productId)}/price-history?months=18`,{fresh:true}),history=payload.history||[],summary=payload.summary||{};openModal({eyebrow:'HISTORIAL DE PRECIOS',title:payload.product?.name||'Producto',subtitle:`Promedio ${money(summary.average)} · mínimo ${money(summary.min)} · máximo ${money(summary.max)}`,size:'large',hideSubmit:true,body:`<div class="v30-item-list">${history.map(item=>`<article class="v30-item-card"><header><div><h4>${esc(item.supplierName)}</h4><small>${date(item.observedAt)}</small></div><strong>${money(item.price)}</strong></header></article>`).join('')||'<div class="v30-empty"><h3>Sin historial</h3><p>Los precios aparecerán después de guardar facturas cotejadas.</p></div>'}</div><button class="btn" id="v30BackOrder" type="button" style="margin-top:12px">Volver al pedido</button>`});$('#v30BackOrder').onclick=()=>{closeModal('back');setTimeout(()=>openOrderDetail(orderId),0)}}
 async function duplicateOrder(order){const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);const deliveryDate=`${tomorrow.getFullYear()}-${String(tomorrow.getMonth()+1).padStart(2,'0')}-${String(tomorrow.getDate()).padStart(2,'0')}`;if(!confirm(`¿Duplicar ${order.folio} como un pedido nuevo en edición?`))return;const response=await api(`/api/orders/${encodeURIComponent(order.id)}/duplicate`,{method:'POST',json:{deliveryDate}});toast(`Pedido duplicado: ${response.order.folio}`);state.cache.orders=[];await openOrderDetail(response.order.id)}
 async function deleteOrder(order,summary,cap){const emitted=currentState(summary,order)!=='editing';if(emitted&&!cap.orders?.deleteEmitted)throw new Error('No tienes permiso para eliminar pedidos emitidos.');if(!emitted&&!cap.orders?.deleteDraft)throw new Error('No tienes permiso para eliminar este borrador.');if(!confirm(emitted?'¿Enviar este pedido emitido a la papelera?':'¿Eliminar este pedido en edición?'))return;await api(`/api/orders/${encodeURIComponent(order.id)}${emitted?'?force=1':''}`,{method:'DELETE'});toast(emitted?'Pedido enviado a la papelera':'Pedido eliminado');closeModal('deleted');state.cache.orders=[];await navigate('orders')}
+// Matches the existing server transition permission (minimum finance) and receipt gate.
+export function canCloseReceivedOrder(order,role){
+  return ['finance','receiver','purchaser','approver','admin','owner'].includes(role)&&['partially_received','received','reconciled'].includes(order?.status)&&Boolean(order.lastReceivedAt||Number(order.receptionCount||0)||(order.receptions||[]).some(r=>r.status==='completed'));
+}
+export async function openCloseOrderForOrder(id){
+  const [payload,invoices,cap]=await Promise.all([api('/api/orders/'+encodeURIComponent(id),{fresh:true}),api('/api/orders/'+encodeURIComponent(id)+'/invoices',{fresh:true}),loadCapabilitiesV30()]);
+  if(!canCloseReceivedOrder(payload.order,cap.role||state.me?.user?.role))throw new Error('El pedido requiere una recepción confirmada y permiso de cierre.');
+  return closeOperationalOrder(payload.order,{invoiceCount:(invoices.invoices||[]).filter(i=>i.status!=='void').length});
+}
 async function closeOperationalOrder(order,{invoiceCount=0}={}){
   const outstanding=(order.items||[]).reduce((sum,item)=>sum+pending(item),0);
   openModal({eyebrow:'CIERRE DE PEDIDO',title:'Finalizar '+order.folio,
@@ -113,7 +122,7 @@ async function closeOperationalOrder(order,{invoiceCount=0}={}){
     submitLabel:'Cerrar y enviar a historial',
     onSubmit:async form=>{
       const result=await api(`/api/orders/${encodeURIComponent(order.id)}/finalize`,{method:'POST',json:{notes:String(form.get('notes')||'')}});
-      toast(result.invoicePending?'Pedido archivado · factura pendiente':'Pedido cerrado · enviado a Historial');state.cache.orders=[];await openOrderDetail(order.id);
+      toast(result.invoicePending?'Pedido archivado · factura pendiente':'Pedido cerrado · enviado a Historial');state.cache.orders=[];if(state.view==='orders'){closeModal('saved');await navigate('orders')}else await openOrderDetail(order.id);
     }
   });
 }
@@ -131,7 +140,7 @@ export async function openOrderDetail(id){
   if(!editing&&paymentRole&&invoices.some(i=>i.status!=='void')&&(hasReception||terminal))actions.push('<button class="btn" id="v30Payment">Registrar medio de pago</button>');
   if(!editing&&!terminal&&['owner','admin','receiver','purchaser'].includes(role))actions.push('<button class="btn primary" id="v30Reception">Confirmar recepción</button>');
   // La recepción se muestra dentro de la revisión de factura, no en un segundo formulario.
-  if(!editing&&!terminal&&hasReception&&['partially_received','received','reconciled'].includes(order.status))actions.push('<button class="btn primary primary-wide" id="v30CloseOrder">Finalizar y archivar</button>');
+  if(!editing&&!terminal&&canCloseReceivedOrder(order,cap.role||role))actions.push('<button class="btn primary primary-wide" id="v30CloseOrder">Finalizar y archivar</button>');
   if(!editing&&!terminal&&!hasReception&&canNoShow&&['requested','approved','sent','confirmed'].includes(order.status))actions.push('<button class="btn danger" id="v30NoShow">Proveedor no presentado</button>');
   if(!editing&&cap.invoices?.reconcile&&hasReception&&Number(summary.invoiceCount||0)>0)actions.push('<button class="btn" id="v30Reconcile">Revisar diferencias</button>');
   if(cap.orders?.duplicate)actions.push('<button class="btn" id="v30Duplicate">Duplicar</button>');
