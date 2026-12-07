@@ -68,14 +68,35 @@ for(const plan of catalogPlans){
   assert.ok(details.some(d=>/SEARCH sp USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
   assert.ok(details.some(d=>/SEARCH pc USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
 }
-for(const a of [actor,scoped,{...actor,locationScope:['l2']},{...actor,locationScope:[]}]){
- for(const q of ['', 'q=Producto 1','q=no-such-product','supplierId=s2','supplierId=s3','costCenterId=c1','costCenterId=c2','productId=p1099','q=Producto&supplierId=s1&costCenterId=c1','limit=1&cursor=p0050','limit=100&cursor=p1098']){
-  for(const paged of [true,false]){
-   const u=url(q);assert.deepEqual(await readCatalog(env,a,u,{paged}),await baselineCatalog(env,a,u,{paged}),'catalog equivalence '+JSON.stringify({scope:a.locationScope,q,paged}));
+// Keep the expensive historical SQL out of the large-fixture combinatorial loop.
+// The 1100-product candidate and pagination assertions above remain unchanged;
+// real D1 amplification comparisons on 1400 products live in the local workerd test.
+// Use a reversible representative subset for exhaustive functional equivalence.
+db.exec('SAVEPOINT equivalence_fixture');
+let equivalenceCount=0;
+try{
+ const keep=['p0000','p0001','p0002','p0010','p0011','p0050','p0051','p0099','p0999','p1000','p1001','p1098','p1099','other'];
+ const marks=keep.map(()=>'?').join(',');
+ for(const table of ['supplier_products','product_cost_centers'])db.prepare('DELETE FROM '+table+' WHERE product_id NOT IN ('+marks+')').run(...keep);
+ db.prepare('DELETE FROM products WHERE id NOT IN ('+marks+')').run(...keep);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM products').get().n,keep.length);
+ for(const a of [actor,scoped,{...actor,locationScope:['l2']},{...actor,locationScope:[]}]){
+  for(const q of ['', 'q=Producto 1','q=no-such-product','supplierId=s2','supplierId=s3','costCenterId=c1','costCenterId=c2','productId=p1099','q=Producto&supplierId=s1&costCenterId=c1','limit=1&cursor=p0050','limit=100&cursor=p1098']){
+   for(const paged of [true,false]){
+    const u=url(q);assert.deepEqual(await readCatalog(env,a,u,{paged}),await baselineCatalog(env,a,u,{paged}),'catalog equivalence '+JSON.stringify({scope:a.locationScope,q,paged}));equivalenceCount++;
+   }
   }
  }
-}
-console.log('Catalog plan and 88 baseline-equivalence cases PASS: single materialization, indexed product relations');
+ assert.equal(equivalenceCount,88);
+ for(const plan of catalogPlans){
+  const details=plan.map(r=>r.detail);
+  assert.equal(details.filter(d=>d==='MATERIALIZE selected').length,1,details.join('\n'));
+  assert.ok(details.some(d=>/SEARCH sp USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
+  assert.ok(details.some(d=>/SEARCH pc USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
+ }
+}finally{db.exec('ROLLBACK TO equivalence_fixture; RELEASE equivalence_fixture')}
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM products WHERE org_id=?').get('a').n,1100);
+console.log('Catalog plan and 88 baseline-equivalence cases PASS: bounded reference fixture, large candidate and indexed relations');
 assert.deepEqual(intersectScopes(['l1'],['*']),['l1']);assert.deepEqual(intersectScopes(['*'],['l2']),['l2']);assert.deepEqual(intersectScopes(['l1'],['l2']),[]);
 assert.equal(signedAmount('61',500),-500);assert.equal(signedAmount('33',500),500);
 await assert.rejects(financeActor(env,scoped,{organizationWide:true}),/alcance/);
