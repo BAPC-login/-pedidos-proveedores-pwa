@@ -17,6 +17,7 @@ import {
 import {writeAudit} from '../auth.js';
 import {linkExistingFile, recordSnapshot, storeFile} from '../storage.js';
 import {Buffer} from 'node:buffer';
+import {analyzeAuthorizedInvoice} from '../../../../worker/src/index.js';
 
 const FILE_CHUNK_BYTES = 128 * 1024;
 const FILE_BATCH_SIZE = 20;
@@ -202,7 +203,6 @@ export async function analyzeInvoice(request, env, actor) {
   const limits = planFor(actor.organization.plan);
   const used = await usageValue(env, actor.orgId, 'ai_documents');
   if (used >= limits.aiDocumentsPerMonth) throw new HttpError(402, 'Límite mensual de documentos con IA alcanzado', 'plan_limit');
-  const endpoint = String(env.AI_ENDPOINT || 'https://pedidos-pro-ai.botreservasmultilocal.workers.dev').replace(/\/$/, '');
   const form = await request.formData();
   const file = form.get('file');
   if (!(file instanceof File)) throw new HttpError(400, 'Adjunta una factura', 'missing_file');
@@ -215,16 +215,23 @@ export async function analyzeInvoice(request, env, actor) {
   if (orderFile instanceof File) upstream.append('orderFile', orderFile, orderFile.name || 'pedido.pdf');
   let context = {};
   try { context = JSON.parse(String(form.get('context') || '{}')); } catch { throw new HttpError(400, 'Contexto inválido', 'invalid_context'); }
+  if (!context || typeof context !== 'object' || Array.isArray(context))
+    throw new HttpError(400, 'Contexto inválido', 'invalid_context');
+  if ((context.organizationId !== undefined && context.organizationId !== actor.orgId) ||
+      (context.orgId !== undefined && context.orgId !== actor.orgId))
+    throw new HttpError(403, 'Organización no autorizada', 'forbidden');
   context.organizationId = actor.orgId;
   context.requestedBy = actor.userId;
   upstream.append('context', JSON.stringify(context));
-  const response = await fetch(`${endpoint}/v1/invoices/analyze`, {
-    method: 'POST',
-    headers: {'X-Pedidos-Client': 'professional-v2'},
-    body: upstream
+  // The existing HTTP/RPC boundary resolved actor on the server. Do not forward
+  // identity over public HTTP or mint a synthetic session.
+  const internalRequest = new Request('https://internal.invalid/invoice-analysis', {
+    method: 'POST', body: upstream
   });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload.ok) throw new HttpError(502, payload.error || 'La IA no pudo analizar la factura', 'ai_failed', payload.attempts || null);
+  const response = await analyzeAuthorizedInvoice(internalRequest, env, actor);
+  const payload = await response.json();
+  if (!response.ok || !payload.ok)
+    throw new HttpError(response.status, payload.error || 'La IA no pudo analizar la factura', payload.code || 'ai_failed');
   await incrementUsage(env, actor.orgId, 'ai_documents', 1);
   await writeAudit(env, actor, request, 'invoice.analyze', 'invoice', '', {model: payload.model, fileName: file.name});
   return {...payload, sourceFile};

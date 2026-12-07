@@ -1,9 +1,15 @@
+import {authenticate} from '../../professional/worker/src/auth.js';
+import {enforceSessionIdlePolicy} from '../../professional/worker/src/session-policy-v87.js';
+import {HttpError,ROLES,assertMinimumRole,monthKey,nowIso,planFor} from '../../professional/worker/src/core.js';
+
 const DEFAULT_MODEL = 'gemini-3.5-flash';
 const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-2.5-flash'];
 const MAX_INVOICE_BYTES = 12 * 1024 * 1024;
 const MAX_ORDER_BYTES = 3 * 1024 * 1024;
 const MAX_COMBINED_BYTES = 16 * 1024 * 1024;
 const GEMINI_TIMEOUT_MS = 72000;
+const MAX_CONTEXT_BYTES = 64 * 1024;
+const LEGACY_AI_ATTEMPT_METRIC = 'ai_legacy_provider_attempts';
 
 const STOP_WORDS = new Set([
   'DE','DEL','LA','LAS','EL','LOS','Y','CON','SIN','UN','UNA','UND','UNID','UNIDAD','UNIDADES',
@@ -20,7 +26,7 @@ const CHARGE_WORDS = [
 const corsHeaders = origin => ({
   'Access-Control-Allow-Origin': origin,
   'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,X-Pedidos-Client',
+  'Access-Control-Allow-Headers': 'Authorization,Content-Type,X-Pedidos-Client',
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin'
 });
@@ -379,10 +385,31 @@ async function callGemini(env, model, invoiceMime, invoiceData, orderMime, order
   } finally { clearTimeout(timeout); }
 }
 
-async function callWithFallbacks(env, invoiceMime, invoiceData, orderMime, orderData, context) {
+// Charge each actual provider attempt, including fallbacks and uncertain outcomes.
+async function reserveProviderAttempt(env, actor) {
+  const limit = planFor(actor.organization.plan).aiDocumentsPerMonth;
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw new HttpError(429, 'Límite de análisis alcanzado', 'ai_budget_exhausted');
+  let result;
+  try {
+    result = await env.DB.prepare(`
+      INSERT INTO usage_counters (org_id,month_key,metric,quantity,updated_at)
+      VALUES (?,?,?,?,?)
+      ON CONFLICT(org_id,month_key,metric) DO UPDATE
+      SET quantity=usage_counters.quantity+1,updated_at=excluded.updated_at
+      WHERE usage_counters.quantity < ?
+    `).bind(actor.orgId,monthKey(),LEGACY_AI_ATTEMPT_METRIC,1,nowIso(),limit).run();
+  } catch {
+    throw new HttpError(503, 'No se pudo verificar la cuota de análisis', 'ai_budget_unavailable');
+  }
+  if (result?.meta?.changes === 0) throw new HttpError(429, 'Límite de análisis alcanzado', 'ai_budget_exhausted');
+  if (result?.meta?.changes !== 1) throw new HttpError(503, 'No se pudo confirmar la cuota de análisis', 'ai_budget_unavailable');
+}
+
+async function callWithFallbacks(env, actor, invoiceMime, invoiceData, orderMime, orderData, context) {
   const models = [env.GEMINI_MODEL || DEFAULT_MODEL, ...FALLBACK_MODELS].filter((value, index, all) => value && all.indexOf(value) === index);
   const attempts = [];
   for (const model of models) {
+    await reserveProviderAttempt(env, actor);
     try { return await callGemini(env, model, invoiceMime, invoiceData, orderMime, orderData, context); }
     catch (error) {
       attempts.push({model, error: String(error.message || error), status: error.status || 0});
@@ -536,6 +563,18 @@ function validateInvoice(raw, context) {
 }
 
 async function analyze(request, env, origin) {
+  // HTTP requests can only obtain an actor through the session boundary.
+  await enforceSessionIdlePolicy(request, env);
+  const actor = await authenticate(request, env);
+  return analyzeAuthorizedInvoice(request, env, actor, origin);
+}
+
+// Module-private transport boundary: never exposed as a WorkerEntrypoint or HTTP route.
+// Only trusted server callers may supply the actor resolved by their authorization boundary.
+export async function analyzeAuthorizedInvoice(request, env, actor, origin = 'null') {
+  if (!actor?.orgId || !actor?.userId || actor.organization?.id !== actor.orgId)
+    throw new HttpError(403, 'Organización no autorizada', 'forbidden');
+  assertMinimumRole(actor.role, ROLES.RECEIVER);
   if (!env.GEMINI_API_KEY) return json({ok: false, error: 'GEMINI_API_KEY no está configurada', code: 'missing_api_key'}, 503, origin);
   const form = await request.formData();
   const invoice = form.get('file');
@@ -545,25 +584,33 @@ async function analyze(request, env, origin) {
   if (order instanceof File && order.size > MAX_ORDER_BYTES) return json({ok: false, error: 'El PDF del pedido supera 3 MB', code: 'order_too_large'}, 413, origin);
   if (invoice.size + (order instanceof File ? order.size : 0) > MAX_COMBINED_BYTES) return json({ok: false, error: 'Documento y pedido superan 16 MB', code: 'combined_too_large'}, 413, origin);
   let context = {};
-  try { context = JSON.parse(String(form.get('context') || '{}')); }
+  const rawContext = form.get('context');
+  if (typeof rawContext !== 'string' || new TextEncoder().encode(rawContext).byteLength > MAX_CONTEXT_BYTES)
+    return json({ok: false, error: 'Contexto de pedido inválido', code: 'invalid_context'}, 400, origin);
+  try { context = JSON.parse(rawContext); }
   catch { return json({ok: false, error: 'Contexto de pedido inválido', code: 'invalid_context'}, 400, origin); }
+  if (!context || typeof context !== 'object' || Array.isArray(context) || typeof context.organizationId !== 'string' || !context.organizationId)
+    throw new HttpError(400, 'Organización requerida', 'invalid_context');
+  if (context.organizationId !== actor.orgId || (context.orgId !== undefined && context.orgId !== actor.orgId))
+    throw new HttpError(403, 'Organización no autorizada', 'forbidden');
+  if (context.orderId !== undefined) {
+    if (typeof context.orderId !== 'string' || !context.orderId || context.orderId.length > 180)
+      throw new HttpError(400, 'Pedido inválido', 'invalid_context');
+    const order = await env.DB.prepare('SELECT location_id FROM orders WHERE id=? AND org_id=? LIMIT 1').bind(context.orderId,actor.orgId).first();
+    if (!order || (!actor.locationScope.includes('*') && !actor.locationScope.includes(order.location_id)))
+      throw new HttpError(403, 'Pedido no autorizado', 'forbidden');
+  }
   const invoiceMime = invoice.type || (/\.pdf$/i.test(invoice.name) ? 'application/pdf' : 'image/jpeg');
   if (!/^image\//.test(invoiceMime) && invoiceMime !== 'application/pdf') return json({ok: false, error: 'Usa una imagen o PDF', code: 'unsupported_type'}, 415, origin);
   const invoiceData = toBase64(await invoice.arrayBuffer());
   const orderData = order instanceof File ? toBase64(await order.arrayBuffer()) : '';
-  const result = await callWithFallbacks(env, invoiceMime, invoiceData, order?.type || 'application/pdf', orderData, context);
-  return json({ok: true, model: result.model, usage: result.usage, comparedOrderPdf: !!orderData, invoice: validateInvoice(result.data, context)}, 200, origin);
-}
-
-async function probeGemini(env) {
-  const model = env.GEMINI_MODEL || DEFAULT_MODEL;
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY},
-    body: JSON.stringify({contents: [{parts: [{text: 'Responde exactamente OK'}]}], generationConfig: {temperature: 0, maxOutputTokens: 8}})
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload?.error?.message || `Gemini HTTP ${response.status}`);
-  return {model, ok: !!payload?.candidates?.length};
+  try {
+    const result = await callWithFallbacks(env, actor, invoiceMime, invoiceData, order?.type || 'application/pdf', orderData, context);
+    return json({ok: true, model: result.model, usage: result.usage, comparedOrderPdf: !!orderData, invoice: validateInvoice(result.data, context)}, 200, origin);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(502, 'No se pudo analizar el documento', 'analysis_failed');
+  }
 }
 
 export default {
@@ -574,15 +621,14 @@ export default {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
       const base = {ok: true, service: 'pedidos-pro-ai', geminiConfigured: !!env.GEMINI_API_KEY, model: env.GEMINI_MODEL || DEFAULT_MODEL, resolver: 'catalog-v24-adaptive-price-matrix'};
-      if (url.searchParams.get('probe') !== '1' || !env.GEMINI_API_KEY) return json(base, 200, origin);
-      try { return json({...base, probe: await probeGemini(env)}, 200, origin); }
-      catch (error) { return json({...base, ok: false, probe: {ok: false, error: String(error.message || error)}}, 502, origin); }
+      return json(base, 200, origin);
     }
     if (request.method === 'POST' && url.pathname === '/v1/invoices/analyze') {
       try { return await analyze(request, env, origin); }
       catch (error) {
-        console.error(error);
-        return json({ok: false, error: String(error.message || 'No se pudo analizar el documento'), code: 'gemini_failed', attempts: error.attempts || []}, 502, origin);
+        if (error instanceof HttpError) return json({ok: false, error: error.message, code: error.code}, error.status, origin);
+        // Do not expose provider errors, document contents or internal authorization failures.
+        return json({ok: false, error: 'No se pudo analizar el documento', code: 'analysis_failed'}, 502, origin);
       }
     }
     return json({ok: false, error: 'Ruta no encontrada'}, 404, origin);
