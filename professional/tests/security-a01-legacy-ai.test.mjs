@@ -7,6 +7,7 @@ import {monthKey,sha256} from '../worker/src/core.js';
 const metric='ai_legacy_provider_attempts';
 const url='https://synthetic.invalid';
 const token='fixture-session-A';
+const tokenB='fixture-session-B';
 async function fixture({role='receiver',used=0,failBudget=false,providerStatus=200}={}){
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec(`
@@ -17,13 +18,15 @@ async function fixture({role='receiver',used=0,failBudget=false,providerStatus=2
     CREATE TABLE platform_owners(user_id TEXT);
     CREATE TABLE orders(id TEXT,org_id TEXT,location_id TEXT);
     CREATE TABLE usage_counters(org_id TEXT,month_key TEXT,metric TEXT,quantity INTEGER,updated_at TEXT,PRIMARY KEY(org_id,month_key,metric));
-    INSERT INTO users VALUES('user-a','fixture@example.invalid','Fixture','{}',1);
+    INSERT INTO users VALUES('user-a','fixture@example.invalid','Fixture','{}',1),('user-b','fixture-b@example.invalid','Fixture B','{}',1);
     INSERT INTO organizations VALUES('org-a','Fixture A','fixture-a','free','active'),('org-b','Fixture B','fixture-b','free','active');
     INSERT INTO orders VALUES('order-a','org-a','local-a'),('order-b','org-b','local-b'),('order-other-local','org-a','local-other');
   `);
   const stamp=new Date().toISOString();
   sqlite.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,NULL)').run('session-a','user-a','org-a',await sha256(token),stamp,stamp);
   sqlite.prepare('INSERT INTO memberships VALUES(?,?,?,?,?,1)').run('member-a','user-a','org-a',role,'["local-a"]');
+  sqlite.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,NULL)').run('session-b','user-b','org-b',await sha256(tokenB),stamp,stamp);
+  sqlite.prepare('INSERT INTO memberships VALUES(?,?,?,?,?,1)').run('member-b','user-b','org-b','receiver','["local-b"]');
   if(used)sqlite.prepare('INSERT INTO usage_counters VALUES(?,?,?,?,?)').run('org-a',monthKey(),metric,used,stamp);
   const env={ENVIRONMENT:'test',GEMINI_API_KEY:'synthetic-not-a-secret',DB:{prepare(sql){
     if(failBudget&&sql.includes('usage_counters'))throw new Error('synthetic quota storage unavailable');
@@ -40,7 +43,7 @@ async function fixture({role='receiver',used=0,failBudget=false,providerStatus=2
     calls++;
     return providerStatus===200?Response.json({candidates:[{content:{parts:[{text:'{"items":[],"totals":{}}'}]}}]}):Response.json({error:{message:'synthetic provider failure'}},{status:providerStatus});
   };
-  return {env,calls:()=>calls,used:()=>Number(sqlite.prepare('SELECT quantity FROM usage_counters WHERE org_id=? AND month_key=? AND metric=?').get('org-a',monthKey(),metric)?.quantity||0),close(){globalThis.fetch=originalFetch;sqlite.close()}};
+  return {env,calls:()=>calls,used:(orgId='org-a')=>Number(sqlite.prepare('SELECT quantity FROM usage_counters WHERE org_id=? AND month_key=? AND metric=?').get(orgId,monthKey(),metric)?.quantity||0),close(){globalThis.fetch=originalFetch;sqlite.close()}};
 }
 function request({session=token,context={organizationId:'org-a',orderId:'order-a'},origin}={}){
   const form=new FormData();
@@ -81,6 +84,13 @@ test('atomic monthly cap permits only one concurrent request at the boundary',()
   assert.deepEqual(responses.map(r=>r.status).sort(),[200,429]);
   assert.equal(f.calls(),1);
   assert.equal(f.used(),30);
+}));
+test('exhausted quota of one tenant does not consume or block another tenant',()=>run({used:30},async f=>{
+  assert.equal((await aiWorker.fetch(request(),f.env)).status,429);
+  assert.equal((await aiWorker.fetch(request({session:tokenB,context:{organizationId:'org-b',orderId:'order-b'}}),f.env)).status,200);
+  assert.equal(f.calls(),1);
+  assert.equal(f.used('org-a'),30);
+  assert.equal(f.used('org-b'),1);
 }));
 test('failed provider attempts are charged and fallback cannot exceed cap',()=>run({used:29,providerStatus:500},async f=>{
   assert.equal((await aiWorker.fetch(request(),f.env)).status,429);
