@@ -16,5 +16,17 @@ const c=(await call('/api/purchase-contexts','POST',{name:'QA evento '+Date.now(
 assert.ok(c.id);assert.equal(c.budgetClp,100000);
 const events=await call('/api/purchase-contexts?locationId='+encodeURIComponent(loc.id));assert.ok(events.contexts.some(x=>x.id===c.id));
 const api=makeLocalClient({token});await api.verify();const page=await api.products({q:'Producto',limit:1});assert.ok(page.products.length<=1);
+// Local workerd only: measure actual D1 metadata, not elapsed time as a proxy for reads.
+const observed=[];
+for(const query of ['limit=1','limit=60','limit=100','q=Producto&limit=60']){
+ const response=await call('/api/catalog/products?'+query);
+ assert.ok(response.metrics,'catalog must expose local-only SQL metrics');
+ assert.equal(response.metrics.statements,1);
+ assert.ok(Number.isFinite(response.metrics.rowsRead),'missing read metadata is not zero');
+ assert.equal(response.metrics.rowsWritten,0);
+ assert.ok(response.metrics.rowsRead<=10000,'local fixture read budget exceeded: '+JSON.stringify(response.metrics));
+ observed.push({query,products:response.products.length,...response.metrics});
+}
+console.log('Local workerd D1 catalog metrics '+JSON.stringify(observed));
 assert.equal((await api.statistics({months:1})).financeVisible,true);
 console.log('Local API and agent client PASS: synthetic event created, scoped catalog and analytics');
