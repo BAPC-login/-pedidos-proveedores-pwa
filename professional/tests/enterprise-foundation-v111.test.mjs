@@ -13,7 +13,7 @@ import {createContext,listContexts,linkContext} from '../worker/src/api/purchase
 const db=new DatabaseSync(':memory:');
 const catalogPlans=[];
 const adapt=(sql,params=[])=>({bind(...values){return adapt(sql,values)},all:async()=>{if(sql.includes('WITH selected AS MATERIALIZED'))catalogPlans.push(db.prepare('EXPLAIN QUERY PLAN '+sql).all(...params));return {results:db.prepare(sql).all(...params)}},first:async()=>db.prepare(sql).get(...params),run:async()=>({meta:db.prepare(sql).run(...params)}),sql,params});
-const env={DB:{prepare:sql=>adapt(sql),batch:async statements=>{db.exec('BEGIN');try{const result=[];for(const statement of statements){result.push(/^\s*(SELECT|WITH|PRAGMA)/i.test(statement.sql)?await statement.all():await statement.run())}db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}}};
+const env={DB:{prepare:sql=>adapt(sql),batch:async statements=>{db.exec('SAVEPOINT adapter_batch');try{const result=[];for(const statement of statements){result.push(/^\s*(SELECT|WITH|PRAGMA)/i.test(statement.sql)?await statement.all():await statement.run())}db.exec('RELEASE adapter_batch');return result}catch(e){db.exec('ROLLBACK TO adapter_batch; RELEASE adapter_batch');throw e}}}};
 db.exec(`
 CREATE TABLE organizations(id TEXT PRIMARY KEY);
 CREATE TABLE locations(id TEXT PRIMARY KEY,org_id TEXT,name TEXT,active INTEGER);
