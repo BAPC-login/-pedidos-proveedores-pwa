@@ -97,9 +97,15 @@ test('A-01 integration through actual combined worker, named RPC and local worke
     const target=await mf.getWorker('target'),rpc=await mf.getWorker('caller');
     const used=async()=>Number((await db.prepare('SELECT quantity FROM usage_counters WHERE org_id=? AND month_key=? AND metric=?').bind('org-a',month(),metric).first())?.quantity||0);
     const setUsed=quantity=>run('INSERT INTO usage_counters VALUES(?,?,?,?,?) ON CONFLICT(org_id,month_key,metric) DO UPDATE SET quantity=excluded.quantity','org-a',month(),metric,quantity,stamp());
-    const http=(session=token,fixture='',context={organizationId:'org-a',orderId:'order-a'})=>{
+    const http=async(session=token,fixture='',context={organizationId:'org-a',orderId:'order-a'})=>{
       const body=new FormData();body.set('file',new File(['synthetic'],'fixture.pdf',{type:'application/pdf'}));body.set('context',JSON.stringify(context));
-      return target.fetch('https://synthetic.invalid/v1/invoices/analyze'+(fixture?'?fixture='+fixture:''),{method:'POST',headers:session?{Authorization:'Bearer '+session}:{},body});
+      const url='https://synthetic.invalid/v1/invoices/analyze'+(fixture?'?fixture='+fixture:'');
+      // Serialize with Node's multipart implementation before passing to Miniflare's
+      // separate fetch client, avoiding cross-implementation FormData coercion.
+      const encoded=new Request(url,{method:'POST',body});
+      const headers={'Content-Type':encoded.headers.get('Content-Type')};
+      if(session)headers.Authorization='Bearer '+session;
+      return target.fetch(url,{method:'POST',headers,body:await encoded.arrayBuffer()});
     };
     const rpcCall=(context={orderId:'order-a'},scope={organization_id:'org-a',location_id:'local-a'})=>rpc.fetch('https://synthetic.invalid/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,actor:{user_id:'synthetic-rpc-actor',display_name:'Synthetic actor'},context})});
     await t.test('anonymous combined request does not parse multipart or call Gemini',async()=>{
