@@ -267,16 +267,17 @@ async function validateCostCenterIds(env, actor, requested, {locationId = ''} = 
 
 export async function listCostCenters(env, actor, url) {
   const locationId = String(url.searchParams.get('locationId') || '');
+  // Count independent indexed relationships instead of multiplying products by orders.
+  // All counts and dimensions remain tenant-scoped, in one read snapshot.
   const result = await env.DB.prepare(`
     SELECT cc.id, cc.location_id, cc.name, cc.code, cc.active, l.name AS location_name,
-      COUNT(DISTINCT pcc.product_id) AS product_count,
-      COUNT(DISTINCT occ.order_id) AS order_count
+      (SELECT COUNT(DISTINCT pcc.product_id) FROM product_cost_centers pcc
+       WHERE pcc.org_id = cc.org_id AND pcc.cost_center_id = cc.id) AS product_count,
+      (SELECT COUNT(DISTINCT occ.order_id) FROM order_cost_centers occ
+       WHERE occ.org_id = cc.org_id AND occ.cost_center_id = cc.id) AS order_count
     FROM cost_centers cc
-    JOIN locations l ON l.id = cc.location_id
-    LEFT JOIN product_cost_centers pcc ON pcc.cost_center_id = cc.id
-    LEFT JOIN order_cost_centers occ ON occ.cost_center_id = cc.id
+    JOIN locations l ON l.id = cc.location_id AND l.org_id = cc.org_id
     WHERE cc.org_id = ? AND (? = '' OR cc.location_id = ?)
-    GROUP BY cc.id
     ORDER BY l.name COLLATE NOCASE, CASE cc.code WHEN 'BARRA' THEN 0 WHEN 'SALON' THEN 1 WHEN 'COCINA' THEN 2 ELSE 3 END, cc.name COLLATE NOCASE
   `).bind(actor.orgId, locationId, locationId).all();
   return rows(result).filter(center => locationAllowed(actor, center.location_id)).map(center => ({
