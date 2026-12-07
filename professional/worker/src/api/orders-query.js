@@ -1,3 +1,4 @@
+import {readSupplierOrderPolicy} from '../../../../worker/src/supplier-order-policy-v114.js';
 import {historySql,noInvoiceArchiveSql,archiveDeadlineSql} from './order-archive-v112.js';
 const rows=result=>result?.results||[];
 const contextSql="(SELECT pn.note FROM procurement_context_notes pn WHERE pn.org_id=o.org_id AND pn.entity_kind='order' AND pn.entity_id=o.id ORDER BY pn.version_id DESC LIMIT 1)";
@@ -29,13 +30,13 @@ async function metadata(env,actor,scope){
   const scoped=scope&&scope.length?scope:['__none__'],locationWhere=scope?` AND id IN (${placeholders(scoped)})`:'',centerWhere=scope?` AND location_id IN (${placeholders(scoped)})`:'';
   const locationParams=[actor.orgId,...(scope?scoped:[])],centerParams=[actor.orgId,...(scope?scoped:[])];
   const[suppliersResult,locationsResult,centersResult,categoriesResult,brandsResult]=await Promise.all([
-    env.DB.prepare('SELECT id,name FROM suppliers WHERE org_id=? AND active=1 ORDER BY name COLLATE NOCASE').bind(actor.orgId).all(),
+    env.DB.prepare('SELECT id,name,phone,settings_json FROM suppliers WHERE org_id=? AND active=1 ORDER BY name COLLATE NOCASE').bind(actor.orgId).all(),
     env.DB.prepare(`SELECT id,name FROM locations WHERE org_id=? AND active=1${locationWhere} ORDER BY name COLLATE NOCASE`).bind(...locationParams).all(),
     env.DB.prepare(`SELECT id,name FROM cost_centers WHERE org_id=? AND active=1${centerWhere} ORDER BY name COLLATE NOCASE`).bind(...centerParams).all(),
     env.DB.prepare("SELECT id,name FROM categories WHERE org_id=? AND active=1 AND source='user' ORDER BY name COLLATE NOCASE").bind(actor.orgId).all(),
     env.DB.prepare("SELECT DISTINCT brand FROM products WHERE org_id=? AND active=1 AND trim(brand)<>'' ORDER BY brand COLLATE NOCASE").bind(actor.orgId).all()
   ]);
-  return{suppliers:rows(suppliersResult),locations:rows(locationsResult),costCenters:rows(centersResult),categories:rows(categoriesResult),brands:rows(brandsResult).map(item=>item.brand)};
+  return{suppliers:rows(suppliersResult).map(s=>({id:s.id,name:s.name,phone:s.phone||'',portalUrl:readSupplierOrderPolicy(s.settings_json,s.phone).portalUrl})),locations:rows(locationsResult),costCenters:rows(centersResult),categories:rows(categoriesResult),brands:rows(brandsResult).map(item=>item.brand)};
 }
 
 export async function listOrdersCanonical(env,actor,url){

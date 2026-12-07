@@ -11,3 +11,44 @@
 @import url('./reception-compact-v96.css');
 @import url('./unified-layout-v100.css');
 @import url('./finance-v104.css');
+
+/* v114: opaque operational form surfaces. The v79 modal-body default was light even in explicit dark mode. */
+html[data-theme="dark"] #modal{color-scheme:dark;color:#f5f5f7!important}
+html[data-theme="dark"] #modal #modalFrame{background:#18181b!important;color:#f5f5f7!important;border-color:#55555d!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html[data-theme="dark"] #modal :is(#modalHead,.modal-head,#modalBody,#modalFoot){background:#18181b!important;color:#f5f5f7!important;border-color:#55555d!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html[data-theme="dark"] #modal :is(.field>span,.field>label,.field>small,.field>p,.field-label,.eyebrow,#modalSubtitle,label,legend){color:#d4d4dc!important}
+html[data-theme="dark"] #modal :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea){background:#29292e!important;color:#f5f5f7!important;border:1px solid #74747e!important;opacity:1;-webkit-text-fill-color:#f5f5f7!important;color-scheme:dark}
+html[data-theme="dark"] #modal :is(input,textarea)::placeholder{color:#b9b9c4!important;-webkit-text-fill-color:#b9b9c4!important;opacity:1}
+html[data-theme="dark"] #modal :is(input,select,textarea):disabled{background:#242428!important;color:#a6a6b0!important;-webkit-text-fill-color:#a6a6b0!important;opacity:1}
+html[data-theme="dark"] #modal :is(.check-card,.supplier-dispatch-day){background:#29292e!important;border-color:#74747e!important;color:#f5f5f7!important}
+html[data-theme="dark"] #modal :is(.check-card,.supplier-dispatch-day) :is(span,strong,small){color:#f5f5f7!important}
+html[data-theme="dark"] #modal :is(input[type=checkbox],input[type=radio]){accent-color:#409cff;color-scheme:dark}
+html[data-theme="dark"] #modal :is(.btn:not(.primary):not(.danger),.icon-button){background:#303037!important;color:#f5f5f7!important;border-color:#74747e!important}
+html[data-theme="dark"] #modal .btn.primary{background:#0064cd!important;color:#fff!important;border-color:#0064cd!important}
+html[data-theme="dark"] #modal :is(button,input,select,textarea):focus-visible{outline:3px solid #71b7ff!important;outline-offset:2px}
+html[data-theme="dark"] #modal :is(.v30-section,.supplier-profile-section,.v30-item-card,.v32-settings-section){background:#202024!important;color:#f5f5f7!important;border-color:#55555d!important}
+html[data-theme="dark"] #modal :is(.v30-section,.supplier-profile-section,.v30-item-card,.v32-settings-section) :is(p,small){color:#c7c7d0!important}
+
+@media(prefers-color-scheme:dark){
+html[data-theme="system"] #modal{color-scheme:dark;color:#f5f5f7!important}
+html[data-theme="system"] #modal #modalFrame{background:#18181b!important;color:#f5f5f7!important;border-color:#55555d!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html[data-theme="system"] #modal :is(#modalHead,.modal-head,#modalBody,#modalFoot){background:#18181b!important;color:#f5f5f7!important;border-color:#55555d!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html[data-theme="system"] #modal :is(.field>span,.field>label,.field>small,.field>p,.field-label,.eyebrow,#modalSubtitle,label,legend){color:#d4d4dc!important}
+html[data-theme="system"] #modal :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea){background:#29292e!important;color:#f5f5f7!important;border:1px solid #74747e!important;opacity:1;-webkit-text-fill-color:#f5f5f7!important;color-scheme:dark}
+html[data-theme="system"] #modal :is(input,textarea)::placeholder{color:#b9b9c4!important;-webkit-text-fill-color:#b9b9c4!important;opacity:1}
+html[data-theme="system"] #modal :is(input,select,textarea):disabled{background:#242428!important;color:#a6a6b0!important;-webkit-text-fill-color:#a6a6b0!important;opacity:1}
+html[data-theme="system"] #modal :is(.check-card,.supplier-dispatch-day){background:#29292e!important;border-color:#74747e!important;color:#f5f5f7!important}
+html[data-theme="system"] #modal :is(.check-card,.supplier-dispatch-day) :is(span,strong,small){color:#f5f5f7!important}
+html[data-theme="system"] #modal :is(input[type=checkbox],input[type=radio]){accent-color:#409cff;color-scheme:dark}
+html[data-theme="system"] #modal :is(.btn:not(.primary):not(.danger),.icon-button){background:#303037!important;color:#f5f5f7!important;border-color:#74747e!important}
+html[data-theme="system"] #modal .btn.primary{background:#0064cd!important;color:#fff!important;border-color:#0064cd!important}
+html[data-theme="system"] #modal :is(button,input,select,textarea):focus-visible{outline:3px solid #71b7ff!important;outline-offset:2px}
+html[data-theme="system"] #modal :is(.v30-section,.supplier-profile-section,.v30-item-card,.v32-settings-section){background:#202024!important;color:#f5f5f7!important;border-color:#55555d!important}
+html[data-theme="system"] #modal :is(.v30-section,.supplier-profile-section,.v30-item-card,.v32-settings-section) :is(p,small){color:#c7c7d0!important}
+}
+
+/* Inputs must not interpolate from a light translucent surface during a theme switch. */
+html #modal #modalBody :is(input,select,textarea){transition-property:border-color,box-shadow!important}
+html[data-theme=dark] #modal #modalBody :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea){background-color:#29292e!important;background-image:none!important}
+html[data-theme=dark] #modal #modalBody :is(input,select,textarea):disabled{background-color:#242428!important}
+@media(prefers-color-scheme:dark){html[data-theme=system] #modal #modalBody :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea){background-color:#29292e!important;background-image:none!important}html[data-theme=system] #modal #modalBody :is(input,select,textarea):disabled{background-color:#242428!important}}
