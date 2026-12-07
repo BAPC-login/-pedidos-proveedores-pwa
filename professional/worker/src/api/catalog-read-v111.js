@@ -17,7 +17,7 @@ export async function readCatalog(env,actor,url,{paged=false}={}){
   if(cursor){where.push('p.id>?');args.push(cursor)}
   if(productId){where.push('p.id=?');args.push(productId)}
   if(q){where.push("(p.name LIKE '%'||?||'%' COLLATE NOCASE OR p.brand LIKE '%'||?||'%' COLLATE NOCASE OR p.barcode LIKE '%'||?||'%')");args.push(q,q,q)}
-  if(supplier){where.push('EXISTS(SELECT 1 FROM supplier_products sp WHERE sp.org_id=p.org_id AND sp.product_id=p.id AND sp.supplier_id=? AND sp.active=1)');args.push(supplier)}
+  if(supplier){where.push('EXISTS(SELECT 1 FROM supplier_products sp INDEXED BY idx_supplier_products_product WHERE sp.org_id=p.org_id AND sp.product_id=p.id AND sp.supplier_id=? AND sp.active=1)');args.push(supplier)}
   const visible=all?'':' AND instr(\',\'||?||\',\',\',\'||cc.location_id||\',\')>0';
   if(center){where.push('EXISTS(SELECT 1 FROM product_cost_centers pc INDEXED BY sqlite_autoindex_product_cost_centers_1 CROSS JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id WHERE pc.org_id=p.org_id AND pc.product_id=p.id AND pc.cost_center_id=? AND cc.active=1'+visible+')');args.push(center);if(!all)args.push(scopeText)}
   if(!all){where.push('EXISTS(SELECT 1 FROM product_cost_centers pc INDEXED BY sqlite_autoindex_product_cost_centers_1 CROSS JOIN cost_centers cc ON cc.id=pc.cost_center_id AND cc.org_id=pc.org_id WHERE pc.org_id=p.org_id AND pc.product_id=p.id AND cc.active=1'+visible+')');args.push(scopeText)}
@@ -32,7 +32,7 @@ export async function readCatalog(env,actor,url,{paged=false}={}){
     WHERE ${where.join(' AND ')} ORDER BY p.id LIMIT ?
   ), supplier_rows AS (
     SELECT p.id product_id,sp.id,sp.supplier_id,sp.supplier_sku,sp.supplier_name,sp.order_unit,sp.units_per_order_unit,sp.minimum_quantity,sp.quantity_multiple,sp.last_gross_unit_price,s.name supplier_name_display
-    FROM selected p CROSS JOIN supplier_products sp ON sp.product_id=p.id AND sp.org_id=? AND sp.active=1${supplier?' AND sp.supplier_id=?':''}
+    FROM selected p CROSS JOIN supplier_products sp INDEXED BY idx_supplier_products_product ON sp.product_id=p.id AND sp.org_id=? AND sp.active=1${supplier?' AND sp.supplier_id=?':''}
     CROSS JOIN suppliers s ON s.id=sp.supplier_id AND s.org_id=sp.org_id
     ORDER BY p.id,sp.id LIMIT ?
   ), center_rows AS (
