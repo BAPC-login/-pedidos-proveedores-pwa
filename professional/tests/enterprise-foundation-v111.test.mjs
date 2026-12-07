@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {readCatalog} from '../worker/src/api/catalog-read-v111.js';
+import {readCatalog as baselineCatalog} from './fixtures/catalog-read-v111-baseline.mjs';
 import {invoiceVisibility,intersectScopes,signedAmount,signedSql,financeActor} from '../worker/src/api/finance-scope-v111.js';
 import {getDashboardAnalyticsV40} from '../worker/src/api/analytics-v40.js';
 import {identityOf,replayable} from '../web/app-session-scope-v111.js';
@@ -67,7 +68,14 @@ for(const plan of catalogPlans){
   assert.ok(details.some(d=>/SEARCH sp USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
   assert.ok(details.some(d=>/SEARCH pc USING INDEX.*product_id=\?/.test(d)),details.join('\n'));
 }
-console.log('Catalog plan gate PASS: single materialization, indexed product relations');
+for(const a of [actor,scoped,{...actor,locationScope:['l2']},{...actor,locationScope:[]}]){
+ for(const q of ['', 'q=Producto 1','q=no-such-product','supplierId=s2','supplierId=s3','costCenterId=c1','costCenterId=c2','productId=p1099','q=Producto&supplierId=s1&costCenterId=c1','limit=1&cursor=p0050','limit=100&cursor=p1098']){
+  for(const paged of [true,false]){
+   const u=url(q);assert.deepEqual(await readCatalog(env,a,u,{paged}),await baselineCatalog(env,a,u,{paged}),'catalog equivalence '+JSON.stringify({scope:a.locationScope,q,paged}));
+  }
+ }
+}
+console.log('Catalog plan and 88 baseline-equivalence cases PASS: single materialization, indexed product relations');
 assert.deepEqual(intersectScopes(['l1'],['*']),['l1']);assert.deepEqual(intersectScopes(['*'],['l2']),['l2']);assert.deepEqual(intersectScopes(['l1'],['l2']),[]);
 assert.equal(signedAmount('61',500),-500);assert.equal(signedAmount('33',500),500);
 await assert.rejects(financeActor(env,scoped,{organizationWide:true}),/alcance/);
