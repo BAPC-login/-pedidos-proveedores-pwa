@@ -99,3 +99,22 @@ checkboxes[0].checked=true;checkboxes[0].dispatchEvent({type:'change'});
 assert.equal(master.indeterminate,true,'partial selections must preserve indeterminate control');
 
 console.log('Invoice async XML, supplier allocation, selection, and closure contracts: OK');
+
+{
+ const {DatabaseSync}=await import('node:sqlite'),{processInvoiceAnalysisJobs}=await import('../worker/src/api/invoice-async-v96.js');
+ const db=new DatabaseSync(':memory:');let statements=0,providerCalls=0;
+ const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{providerCalls++;throw Error('external network forbidden')};
+ const prepare=(sql,args=[])=>({bind(...values){return prepare(sql,values)},async run(){statements++;return {meta:db.prepare(sql).run(...args)}},async first(){statements++;return db.prepare(sql).get(...args)},async all(){statements++;return {results:db.prepare(sql).all(...args)}}});
+ const env={DB:{prepare}};
+ try{
+  db.exec("CREATE TABLE users(id TEXT,active INTEGER);CREATE TABLE organizations(id TEXT,plan TEXT,name TEXT,status TEXT);CREATE TABLE memberships(org_id TEXT,user_id TEXT,role TEXT,location_scope TEXT,active INTEGER);INSERT INTO users VALUES('u',0);INSERT INTO organizations VALUES('a','free','A','active');INSERT INTO memberships VALUES('a','u','receiver','[\"*\"]',1)");
+  assert.deepEqual(await processInvoiceAnalysisJobs(env),{processed:0});assert.equal(statements,4);
+  statements=0;assert.deepEqual(await processInvoiceAnalysisJobs(env),{processed:0});assert.equal(statements,2,'warm empty cron uses exactly two statements');
+  const old=new Date(Date.now()-600000).toISOString();
+  const insert=db.prepare("INSERT INTO invoice_analysis_jobs_v96(id,org_id,user_id,order_id,idempotency_key,source_key,context_json,status,attempts,created_at,updated_at,available_at,started_at) VALUES(?,'a','u','o',?,'synthetic','{}','processing',?,?,?,?,?)");
+  insert.run('retry','retry',2,old,old,old,old);insert.run('failed','failed',3,old,old,old,old);
+  await processInvoiceAnalysisJobs(env);assert.equal(db.prepare("SELECT status FROM invoice_analysis_jobs_v96 WHERE id='retry'").get().status,'failed');assert.equal(db.prepare("SELECT status FROM invoice_analysis_jobs_v96 WHERE id='failed'").get().status,'failed');
+  assert.equal(providerCalls,0);
+  console.log('Invoice queue PASS: 4 cold and 2 warm SQL statements, disabled identity denied, expired leases recovered, zero provider calls');
+ }finally{globalThis.fetch=originalFetch;db.close()}
+}
