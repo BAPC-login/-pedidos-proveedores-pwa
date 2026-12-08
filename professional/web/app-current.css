@@ -295,3 +295,28 @@ html :is(#modal,.v32-drawer) :is(button,summary,input,select,textarea):focus-vis
 #mainContent .nv-unified-orders #v32OrderGrid>.v32-card+.v32-card{border-top:0!important;position:relative}
 #mainContent .nv-unified-orders #v32OrderGrid>.v32-card+.v32-card::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:var(--nv-ops-divider);transform:scaleY(.5);transform-origin:top;pointer-events:none}
 @media(max-width:680px){#mainContent .nv-unified-orders .v32-head-actions .btn{padding-inline:var(--nv-ops-space-12)!important;white-space:normal}}
+
+/* NUVASTO motion foundation. Feedback is visual only and never delays business commands. */
+:root{
+ --nv-motion-press:120ms;
+ --nv-motion-fast:160ms;
+ --nv-motion-segment:220ms;
+ --nv-motion-route-ms:240;
+ --nv-motion-sheet:320ms;
+ --nv-motion-standard:cubic-bezier(.2,.8,.2,1);
+ --nv-motion-enter:cubic-bezier(.16,1,.3,1);
+}
+@keyframes nv-motion-sheet-in{from{opacity:0;transform:translate3d(0,18px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nv-motion-pop-in{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+@keyframes nv-motion-disclosure-in{from{opacity:0;transform:translate3d(0,-3px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@media(prefers-reduced-motion:no-preference){
+ #appShell :is(.btn,.bottom-item,.nav-item,.nv-order-segments button),#modal :is(.btn,.icon-button),.v32-drawer .btn{transition:transform var(--nv-motion-press) var(--nv-motion-standard),opacity var(--nv-motion-press) var(--nv-motion-standard)!important}
+ #appShell :is(.btn,.bottom-item,.nav-item,.nv-order-segments button):active:not(:disabled),#modal :is(.btn,.icon-button):active:not(:disabled){transform:scale(.98);opacity:.86}
+ #appShell .nv-order-segments button[aria-pressed=true]{animation:nv-motion-pop-in var(--nv-motion-segment) var(--nv-motion-enter)}
+ #modal[open]:not(.modal-replacing):not([data-presentation=compact]) #modalFrame{animation:nv-motion-sheet-in var(--nv-motion-sheet) var(--nv-motion-enter)!important}
+ #modal[open][data-presentation=compact]:not(.modal-replacing) #modalFrame[data-size=compact]{animation:nv-motion-pop-in var(--nv-motion-segment) var(--nv-motion-enter)!important}
+ #modal .nv-advanced[open]>div{animation:nv-motion-disclosure-in var(--nv-motion-fast) var(--nv-motion-standard)}
+}
+@media(prefers-reduced-motion:reduce){
+ #appShell :is(.btn,.bottom-item,.nav-item,.nv-order-segments button),#modal :is(.btn,.icon-button,#modalFrame,.nv-advanced>div),.v32-drawer .btn{animation:none!important;transition:none!important}
+}
