@@ -50,3 +50,10 @@ console.log('P0 public AI boundary PASS: anonymous and authenticated legacy extr
  }
  console.log('P0 storage envelope PASS: exact stream accepted, oversized/short/fractional lengths refused');
 }
+
+ // Exercise actual HTTP handlers, not only the scoped SQL helper.
+ for(const [suffix,method,json] of [['collaboration','GET'],['comments','POST',{body:'synthetic'}],['supplier-confirmation','POST',{status:'sent'}],['substitutions','POST',{}]]){
+  const result=await fetch(LOCAL_ORIGIN+'/api/orders/__qa_missing_order__/'+suffix,{method,redirect:'error',headers:{Authorization:'Bearer '+token,...(json?{'Content-Type':'application/json'}:{})},body:json?JSON.stringify(json):undefined});
+  assert.equal(result.status,404,suffix+' must deny unknown order');
+ }
+ console.log('P0 HTTP order boundary PASS: collaboration, comments, confirmation and substitution deny unknown entity');
