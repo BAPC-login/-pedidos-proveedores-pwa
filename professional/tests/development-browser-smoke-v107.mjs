@@ -84,6 +84,17 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       finally{await page.evaluate(value=>{document.documentElement.dataset.theme=value.theme;document.documentElement.style.colorScheme=value.scheme},original)}
     };
     await snapshot('dashboard');
+    // Motion preference is checked on the real routed page and modal.
+    await page.emulateMedia({reducedMotion:'reduce'});
+    const motionTokens=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);return [s.getPropertyValue('--nv-motion-press').trim(),s.getPropertyValue('--nv-motion-sheet').trim()]});
+    assert.deepEqual(motionTokens,['120ms','320ms']);
+    await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('orders');await openRoute('dashboard')});
+    await page.waitForFunction(()=>!document.documentElement.hasAttribute('aria-busy'));
+    assert.equal(await page.locator('#mainContent').evaluate(el=>el.getAnimations().length),0,'reduced motion must suppress route animations');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    console.log('Motion route preference PASS',label);
+
+
     await page.locator('[data-v113-detail="invoices"]').first().click();
     await page.locator('#v113DrillRows').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('#v113DrillRows')?.textContent.includes('Cargando'));
@@ -282,6 +293,14 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       const first=masterRows.first().locator('[data-core-quantity]');await first.fill('7');
       await first.evaluate(el=>{window.__masterFirstInput=el});
       const requestsBeforeScroll=masterRequests;
+      // Capture handler identity; appending may not rebind the original row.
+      await first.evaluate(el=>{window.__masterInputHandler=el.oninput});
+      const tail=masterRows.last().locator('[data-core-quantity]');
+      const tailId=await tail.evaluate(el=>el.closest('[data-order-product]').dataset.orderProduct);
+      await tail.focus();await tail.press('Enter');
+      await page.waitForFunction(id=>document.activeElement?.matches('#modalSubmit')||document.activeElement?.matches('[data-core-quantity]')&&document.activeElement.closest('[data-order-product]').dataset.orderProduct!==id,tailId);
+      assert.equal(await first.evaluate(el=>el.oninput===window.__masterInputHandler),true,'old row listeners remain intact');
+
       for(let i=0;i<6;i++){
         const n=await masterRows.count();if(n===170)break;
         await masterRows.last().scrollIntoViewIfNeeded();

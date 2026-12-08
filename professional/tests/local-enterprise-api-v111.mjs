@@ -39,3 +39,14 @@ for(const headers of [{},{Origin:LOCAL_ORIGIN},{Authorization:'Bearer '+token}])
 }
 const passive=await fetch(LOCAL_ORIGIN+'/health?probe=1',{redirect:'error'});assert.equal(passive.status,200);assert.equal((await passive.json()).probe,undefined);
 console.log('P0 public AI boundary PASS: anonymous and authenticated legacy extraction denied; health passive');
+
+{
+ const target=LOCAL_ORIGIN+'/api/files/direct-v45?purpose=qa-synthetic&name=qa.bin';
+ const send=(size,bytes)=>fetch(target,{method:'POST',headers:{Authorization:'Bearer '+token,'X-File-Size':String(size),'Content-Type':'application/octet-stream'},body:new Uint8Array(bytes),redirect:'error'});
+ const accepted=await send(4,[1,2,3,4]);assert.equal(accepted.status,200);const result=await accepted.json();assert.equal(result.file.size,4);
+ for(const [declared,bytes] of [[3,[1,2,3,4]],[5,[1,2,3,4]],[3.5,[1,2,3,4]]]){
+  const refused=await send(declared,bytes);assert.ok(!refused.ok,'mismatched stream must not publish file metadata');
+  const payload=await refused.json();assert.equal(payload.file,undefined);
+ }
+ console.log('P0 storage envelope PASS: exact stream accepted, oversized/short/fractional lengths refused');
+}
