@@ -30,3 +30,14 @@ for(const query of ['limit=1','limit=60','limit=100','q=Producto&limit=60']){
 console.log('Local workerd D1 catalog metrics '+JSON.stringify(observed));
 assert.equal((await api.statistics({months:1})).financeVisible,true);
 console.log('Local API and agent client PASS: synthetic event created, scoped catalog and analytics');
+
+{
+ const target=LOCAL_ORIGIN+'/api/files/direct-v45?purpose=qa-synthetic&name=qa.bin';
+ const send=(size,bytes)=>fetch(target,{method:'POST',headers:{Authorization:'Bearer '+token,'X-File-Size':String(size),'Content-Type':'application/octet-stream'},body:new Uint8Array(bytes),redirect:'error'});
+ const accepted=await send(4,[1,2,3,4]);assert.equal(accepted.status,200);const result=await accepted.json();assert.equal(result.file.size,4);
+ for(const [declared,bytes] of [[3,[1,2,3,4]],[5,[1,2,3,4]],[3.5,[1,2,3,4]]]){
+  const refused=await send(declared,bytes);assert.ok(!refused.ok,'mismatched stream must not publish file metadata');
+  const payload=await refused.json();assert.equal(payload.file,undefined);
+ }
+ console.log('P0 storage envelope PASS: exact stream accepted, oversized/short/fractional lengths refused');
+}
