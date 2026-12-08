@@ -39,3 +39,11 @@ bucket_name = "nuvasto-files"
 
 # El nombre técnico del Worker y el binding DB se conservan para mantener la URL,
 # las sesiones, las migraciones y la base productiva existentes.
+
+# Isolated namespace per environment; approximate local-colo credential throttling.
+[[ratelimits]]
+name = "AUTH_RATE_LIMITER"
+namespace_id = "7101901"
+[ratelimits.simple]
+limit = 30
+period = 60
