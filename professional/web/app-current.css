@@ -185,3 +185,56 @@ html[data-theme=dark]{
   #mainContent .nv-ops-dashboard .v82-kpi{padding:var(--nv-ops-space-12)!important}
 }
 @media(prefers-reduced-motion:reduce){#mainContent :is(.nv-ops-catalog,.nv-ops-dashboard) :is(.btn,.v32-card,.v82-kpi){animation:none!important;transition:none!important}}
+
+/* Operational normalization: shared tokens across orders, history, catalogue,
+   dashboards, reception, detail, filters and form surfaces. */
+:root{--nv-ops-divider:rgba(60,60,67,.32);--nv-ops-label:var(--ios-label);--nv-ops-muted:var(--ios-secondary-label);--nv-ops-surface:var(--ios-secondary-bg);--nv-ops-raised:var(--ios-tertiary-bg)}
+html[data-theme=dark]{--nv-ops-divider:#48484a}
+@media(prefers-color-scheme:dark){html[data-theme=system]{--nv-ops-divider:#48484a}}
+#mainContent .nv-unified-orders{touch-action:pan-y;gap:var(--nv-ops-space-16)!important}
+#mainContent .nv-unified-orders .v32-head h2{font-size:clamp(28px,6vw,34px)!important;font-weight:750!important}
+#mainContent .nv-order-segments{display:grid;grid-template-columns:1fr 1fr;gap:var(--nv-ops-space-4);padding:var(--nv-ops-space-4);background:var(--nv-ops-surface);border-radius:var(--nv-ops-radius)}
+#mainContent .nv-order-segments button{min-height:var(--nv-ops-touch);border:0;border-radius:calc(var(--nv-ops-radius) - var(--nv-ops-space-4));background:transparent;color:var(--nv-ops-muted);font:inherit;font-weight:600;cursor:pointer}
+#mainContent .nv-order-segments button[aria-pressed=true]{background:var(--nv-ops-raised);color:var(--nv-ops-label)}
+#mainContent .nv-order-section-label{margin:0;color:var(--nv-ops-muted);font-size:14px;font-weight:650}
+#mainContent .nv-unified-orders #v32OrderGrid{padding-inline:var(--nv-ops-space-16)!important}
+#mainContent .nv-unified-orders #v32OrderGrid>.v32-card{padding:var(--nv-ops-space-16) 0!important;gap:var(--nv-ops-space-12)!important}
+#mainContent .nv-unified-orders #v32OrderGrid>.v32-card+.v32-card{border-top:var(--nv-ops-hairline) solid var(--nv-ops-divider)!important}
+#mainContent .nv-unified-orders .v100-order-shortcuts{border-top:0}
+#mainContent .nv-unified-orders .v67-bulkbar[hidden]{display:none!important}
+#mainContent .nv-unified-orders .v67-selectable .v67-order-select{left:0!important}
+#mainContent .nv-unified-orders .v32-card-head h3{font-size:19px!important;font-weight:700}
+#mainContent .nv-unified-orders .v32-card-head .eyebrow{font-size:12px!important;font-weight:500!important}
+#mainContent .nv-unified-orders .v32-metric strong{font-variant-numeric:tabular-nums;font-size:15px!important}
+#mainContent .nv-unified-orders .v32-head-actions{align-items:center}
+#mainContent .nv-ops-dashboard .v82-kpis{align-items:stretch;grid-auto-rows:1fr}
+#mainContent .nv-ops-dashboard .v82-kpi{display:grid!important;grid-template-rows:minmax(2.6em,auto) minmax(2.4em,1fr) minmax(2.6em,auto);align-items:center;justify-items:center;align-content:stretch;text-align:center!important;min-width:0;width:100%;height:100%;gap:var(--nv-ops-space-4);font-variant-numeric:tabular-nums lining-nums}
+#mainContent .nv-ops-dashboard .v82-kpi :is(span,strong,small){margin:0!important;min-width:0;width:100%;text-align:center!important;overflow-wrap:anywhere}
+#mainContent .nv-ops-dashboard .v82-kpi strong{font-size:clamp(16px,2vw,24px)!important;line-height:1.2!important}
+#mainContent .nv-ops-dashboard .v82-kpi:focus-visible{outline-offset:-3px!important}
+#mainContent .nv-ops-catalog .v32-product-card+.v32-product-card{border-top:var(--nv-ops-hairline) solid var(--nv-ops-divider)!important}
+#mainContent .nv-ops-catalog .v81-matrix-scroll{border-color:var(--nv-ops-divider)!important}
+#mainContent :is(.v32-page,.v41-page,.v82-dashboard,.v30-section,.v40-dashboard){font-variant-numeric:tabular-nums lining-nums}
+#mainContent :is(.v41-card,.v30-summary-card,.v30-section,.v40-panel,.v57-loading-card,.v32-empty,.empty-state){border-radius:var(--nv-ops-radius)!important;box-shadow:none!important;background:var(--nv-ops-surface)!important;border:0!important}
+#mainContent :is(.v41-row,.v30-item-card){border-radius:var(--nv-ops-radius)!important;box-shadow:none!important}
+#mainContent :is(.v32-empty,.empty-state,.v30-empty,.v57-loading-card){padding:var(--nv-ops-space-24)!important;color:var(--nv-ops-muted)!important;min-width:0}
+#mainContent .v32-skeleton{border:0!important;box-shadow:none!important;border-radius:var(--nv-ops-radius)!important}
+#mainContent :is(.v41-card,.v41-row,.v30-section,.v32-empty) :is(.btn,input,select,textarea){min-height:var(--nv-ops-touch)!important;border-radius:var(--nv-ops-radius)!important}
+#mainContent :is(.v41-card,.v41-row,.v30-section) :is(input,select,textarea){font-size:16px!important}
+html #modal #modalFrame:not([data-size=compact]),html .v32-drawer{border-radius:var(--nv-ops-radius) var(--nv-ops-radius) 0 0!important}
+html #modal :is(.v30-section,.v32-settings-section,.supplier-profile-section){border-radius:var(--nv-ops-radius)!important;box-shadow:none!important}
+html #modal #modalBody :is(.v30-item-card,.v30-metric){border-radius:var(--nv-ops-radius)!important;box-shadow:none!important}
+html #modal #modalBody :is(.v30-field-grid,.form-grid,.v32-filter-grid){gap:var(--nv-ops-space-12)!important}
+html #modal #modalBody :is(.field input,.field select,.field textarea),html .v32-drawer :is(input,select,textarea){min-height:var(--nv-ops-touch)!important;font-size:16px!important;border-radius:var(--nv-ops-radius)!important}
+html #modal :is(.btn,.icon-button),html .v32-drawer :is(.btn,.v32-drawer-close){min-height:var(--nv-ops-touch)!important;border-radius:var(--nv-ops-radius)!important}
+html #modal #modalBody .nv-advanced{grid-column:1/-1;min-width:0;border-top:var(--nv-ops-hairline) solid var(--nv-ops-divider);margin-top:var(--nv-ops-space-4)}
+html #modal #modalBody .nv-advanced summary{cursor:pointer;min-height:var(--nv-ops-touch);padding-block:var(--nv-ops-space-12);color:var(--nv-ops-action);font-weight:650;font-size:14px}
+html #modal #modalBody .nv-advanced[open]>div{padding-bottom:var(--nv-ops-space-12)}
+html :is(#modal,.v32-drawer) :is(button,summary,input,select,textarea):focus-visible{outline:2px solid var(--nv-ops-action)!important;outline-offset:2px}
+@media(min-width:921px){html #modal #modalFrame:not([data-size=compact]){border-radius:var(--nv-ops-radius)!important}}
+@media(max-width:680px){
+ #mainContent .nv-unified-orders #v32OrderGrid{padding-inline:var(--nv-ops-space-12)!important}
+ #mainContent .nv-unified-orders .v32-card-head{align-items:start!important}
+ #mainContent .nv-ops-dashboard .v82-kpi{padding:var(--nv-ops-space-12) var(--nv-ops-space-8)!important}
+}
+@media(prefers-reduced-motion:reduce){#mainContent .nv-unified-orders, #mainContent .nv-order-segments button{animation:none!important;transition:none!important}}
