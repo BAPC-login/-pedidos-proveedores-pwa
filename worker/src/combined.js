@@ -119,7 +119,17 @@ export default {
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (isAiRoute(url.pathname)) return aiWorker.fetch(request, env, ctx);
+    // The public legacy AI surface is retired. Domain handlers call the
+    // extraction implementation in-process after authentication/authorization.
+    if (isAiRoute(url.pathname)) {
+      if (url.pathname === '/health' && request.method === 'GET') {
+        url.searchParams.delete('probe');
+        return withPlatformRelease(await aiWorker.fetch(new Request(url.toString(), request), env, ctx));
+      }
+      return withPlatformRelease(new Response(JSON.stringify({ok:false,error:'Ruta no disponible',code:'not_found'}), {
+        status:404,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}
+      }));
+    }
     if (url.pathname === '/platform/release') return withPlatformRelease(releaseResponse());
     if (url.pathname === '/platform/health') return platformHealthResponse(request, env, ctx);
     if (request.method === 'GET' && url.pathname === '/api/system/integration-contract') {
