@@ -282,6 +282,14 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       const first=masterRows.first().locator('[data-core-quantity]');await first.fill('7');
       await first.evaluate(el=>{window.__masterFirstInput=el});
       const requestsBeforeScroll=masterRequests;
+      // Capture handler identity; appending may not rebind the original row.
+      await first.evaluate(el=>{window.__masterInputHandler=el.oninput});
+      const tail=masterRows.last().locator('[data-core-quantity]');
+      const tailId=await tail.evaluate(el=>el.closest('[data-order-product]').dataset.orderProduct);
+      await tail.focus();await tail.press('Enter');
+      await page.waitForFunction(id=>document.activeElement?.matches('#modalSubmit')||document.activeElement?.matches('[data-core-quantity]')&&document.activeElement.closest('[data-order-product]').dataset.orderProduct!==id,tailId);
+      assert.equal(await first.evaluate(el=>el.oninput===window.__masterInputHandler),true,'old row listeners remain intact');
+
       for(let i=0;i<6;i++){
         const n=await masterRows.count();if(n===170)break;
         await masterRows.last().scrollIntoViewIfNeeded();
