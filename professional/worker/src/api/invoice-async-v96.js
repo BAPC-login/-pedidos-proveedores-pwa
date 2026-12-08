@@ -6,7 +6,9 @@ import {buildInternalInvoiceXml,processInternalInvoiceXml,parseOriginalDteXml,ve
 
 const MAX_SOURCE=20*1024*1024,MAX_XML=5*1024*1024;
 const now=()=>nowIso();
+const preparedBindings=new WeakSet();
 async function prepare(env){
+  if(preparedBindings.has(env.DB))return;
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS invoice_analysis_jobs_v96(
     id TEXT PRIMARY KEY,org_id TEXT NOT NULL,user_id TEXT NOT NULL,order_id TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,source_key TEXT NOT NULL,xml_key TEXT NOT NULL DEFAULT '',
@@ -17,6 +19,7 @@ async function prepare(env){
     UNIQUE(org_id,user_id,idempotency_key)
   )`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_invoice_analysis_jobs_status_v96 ON invoice_analysis_jobs_v96(status,available_at,created_at)').run();
+  preparedBindings.add(env.DB);
 }
 function publicJob(row,{includeResult=false}={}){
   return {id:row.id,orderId:row.order_id,status:row.status,attempts:Number(row.attempts||0),errorMessage:row.error_message||'',
@@ -24,12 +27,12 @@ function publicJob(row,{includeResult=false}={}){
     ...(includeResult&&row.result_json?{result:JSON.parse(row.result_json)}:{})};
 }
 async function membershipActor(env,job){
-  const membership=await env.DB.prepare('SELECT role,location_scope,active FROM memberships WHERE org_id=? AND user_id=?').bind(job.org_id,job.user_id).first();
-  if(!membership||!Number(membership.active))throw new Error('Usuario sin acceso activo a esta organización');
-  const organization=await env.DB.prepare('SELECT id,plan,name FROM organizations WHERE id=?').bind(job.org_id).first();
-  if(!organization)throw new Error('Organización no encontrada');
-  let locationScope=[];try{locationScope=JSON.parse(membership.location_scope||'[]')}catch{}
-  return {orgId:job.org_id,userId:job.user_id,role:membership.role,locationScope,organization};
+  const identity=await env.DB.prepare(`SELECT m.role,m.location_scope,o.id,o.plan,o.name
+    FROM memberships m JOIN users u ON u.id=m.user_id JOIN organizations o ON o.id=m.org_id
+    WHERE m.org_id=? AND m.user_id=? AND m.active=1 AND u.active=1 AND o.status='active'`).bind(job.org_id,job.user_id).first();
+  if(!identity)throw new HttpError(403,'Identidad u organización sin acceso activo','invoice_job_access_revoked');
+  let locationScope=[];try{locationScope=JSON.parse(identity.location_scope||'[]')}catch{}
+  return {orgId:job.org_id,userId:job.user_id,role:identity.role,locationScope,organization:{id:identity.id,plan:identity.plan,name:identity.name}};
 }
 async function runOne(env,job){
   const timestamp=now(),claimed=await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status='processing',attempts=attempts+1,
@@ -77,7 +80,7 @@ async function runOne(env,job){
     await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status=?,result_json=?,error_message='',updated_at=?,completed_at=?
       WHERE id=? AND status='processing' AND attempts=?`).bind(state,JSON.stringify(result),ended,ended,job.id,Number(job.attempts||0)+1).run();
   }catch(error){
-    const next=Number(job.attempts||0)+1>=3?'failed':'retry';
+    const next=Number(job.attempts||0)+1>=3||[401,403,404].includes(Number(error?.status))?'failed':'retry';
     await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status=?,error_message=?,updated_at=?,available_at=?
       WHERE id=? AND status='processing' AND attempts=?`).bind(next,String(error.message||error).slice(0,500),now(),new Date(Date.now()+120000).toISOString(),job.id,Number(job.attempts||0)+1).run();
     console.error('invoice_async_processing_failed',job.id,String(error.message||error));
@@ -87,10 +90,12 @@ async function runOne(env,job){
 export async function processInvoiceAnalysisJobs(env,{limit=2}={}){
   await prepare(env);
   // Reclaim abandoned leases (worker interruption), then process pending work.
-  await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status='retry',available_at=?,updated_at=?
-    WHERE status='processing' AND julianday(started_at)<julianday('now','-4 minutes') AND attempts<3`).bind(now(),now()).run();
-  await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96 SET status='failed',error_message='Se agotaron los intentos'
-    WHERE status='processing' AND julianday(started_at)<julianday('now','-4 minutes') AND attempts>=3`).run();
+  const timestamp=now(),expired=new Date(Date.now()-240000).toISOString();
+  await env.DB.prepare(`UPDATE invoice_analysis_jobs_v96
+    SET status=CASE WHEN attempts<3 THEN 'retry' ELSE 'failed' END,
+        available_at=CASE WHEN attempts<3 THEN ? ELSE available_at END,
+        updated_at=?,error_message=CASE WHEN attempts>=3 THEN 'Se agotaron los intentos' ELSE error_message END
+    WHERE status='processing' AND started_at<?`).bind(timestamp,timestamp,expired).run();
   const pending=(await env.DB.prepare(`SELECT * FROM invoice_analysis_jobs_v96
     WHERE status IN ('queued','retry') AND available_at<=?
     ORDER BY created_at LIMIT ?`).bind(now(),Math.max(1,Math.min(3,limit))).all()).results||[];
@@ -113,7 +118,7 @@ export async function enqueueInvoiceAnalysis(request,env,actor,ctx){
   const token=String(form.get('idempotencyKey')||'').trim();
   if(!/^[a-zA-Z0-9_-]{12,100}$/.test(token))throw new HttpError(400,'Clave de envío inválida','idempotency_required');
   const existing=await env.DB.prepare('SELECT * FROM invoice_analysis_jobs_v96 WHERE org_id=? AND user_id=? AND idempotency_key=?').bind(actor.orgId,actor.userId,token).first();
-  if(existing)return publicJob(existing,{includeResult:true});
+  if(existing){if(existing.order_id!==orderId)throw new HttpError(409,'Clave de lectura utilizada para otro pedido','idempotency_conflict');return publicJob(existing,{includeResult:true})}
   const source=await storeFile(env,actor,file,{purpose:'invoice-queued-source'});
   const xmlFile=xml?await storeFile(env,actor,xml,{purpose:'invoice-original-dte'}):null;
   const id=crypto.randomUUID(),timestamp=now();
@@ -122,7 +127,7 @@ export async function enqueueInvoiceAnalysis(request,env,actor,ctx){
       VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?)`).bind(id,actor.orgId,actor.userId,orderId,token,source.key,xmlFile?.key||'',JSON.stringify(context),timestamp,timestamp,timestamp).run();
   }catch(error){
     const duplicate=await env.DB.prepare('SELECT * FROM invoice_analysis_jobs_v96 WHERE org_id=? AND user_id=? AND idempotency_key=?').bind(actor.orgId,actor.userId,token).first();
-    if(duplicate)return publicJob(duplicate,{includeResult:true});
+    if(duplicate){if(duplicate.order_id!==orderId)throw new HttpError(409,'Clave de lectura utilizada para otro pedido','idempotency_conflict');return publicJob(duplicate,{includeResult:true})}
     throw error;
   }
   // Fast path only: cron is the durable fallback if this execution is interrupted.
@@ -133,6 +138,7 @@ export async function getInvoiceAnalysisJob(env,actor,id){
   await prepare(env);
   const job=await env.DB.prepare('SELECT * FROM invoice_analysis_jobs_v96 WHERE id=? AND org_id=? AND user_id=?').bind(id,actor.orgId,actor.userId).first();
   if(!job)throw new HttpError(404,'Lectura no encontrada','not_found');
+  await getOrder(env,actor,job.order_id);
   return publicJob(job,{includeResult:true});
 }
 export async function listInvoiceAnalysisJobs(env,actor,url){
