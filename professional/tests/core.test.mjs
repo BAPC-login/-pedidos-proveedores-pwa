@@ -40,3 +40,16 @@ assert.equal(reconciledLine.priceSource,'document-line-fallback','unverified lin
 assert.equal(reconciledLine.matchMethod,'supplier-alias','learned supplier alias should be recorded as the match method');
 
 console.log('professional core tests: OK');
+{
+ const {guardPublicAuth}=await import('../../worker/src/auth-throttle.js');
+ const make=(path,method='POST')=>new Request('https://synthetic.invalid'+path,{method,headers:{'CF-Connecting-IP':'192.0.2.1','X-Forwarded-For':'203.0.113.2'}});
+ let calls=0;
+ const env={AUTH_RATE_LIMITER:{async limit({key}){assert.equal(key,'nuvasto:auth:192.0.2.1');return {success:++calls===1}}}};
+ assert.equal(await guardPublicAuth(make('/api/auth/login'),env),null);
+ assert.equal((await guardPublicAuth(make('/api/auth/passkeys/login/options'),env)).status,429);
+ assert.equal((await guardPublicAuth(make('/api/auth/login'),{})).status,503);
+ assert.equal((await guardPublicAuth(make('/api/auth/login'),{AUTH_RATE_LIMITER:{limit(){throw Error('binding failed')}}})).status,503);
+ assert.equal(await guardPublicAuth(make('/api/orders'),{}),null);
+ assert.equal(await guardPublicAuth(make('/api/auth/login','GET'),{}),null);
+ console.log('P0 auth throttle PASS: fail closed, shared credential budget, unaffected other routes');
+}
