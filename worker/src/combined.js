@@ -1,3 +1,4 @@
+import {guardPublicAuth} from './auth-throttle.js';
 import aiWorker from './index.js';
 import platformWorker from '../../professional/worker/src/router.js';
 import {processInvoiceAnalysisJobs} from '../../professional/worker/src/api/invoice-async-v96.js';
@@ -119,6 +120,7 @@ export default {
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const denied=await guardPublicAuth(request,env);if(denied)return withPlatformRelease(denied);
     if (isAiRoute(url.pathname)) return aiWorker.fetch(request, env, ctx);
     if (url.pathname === '/platform/release') return withPlatformRelease(releaseResponse());
     if (url.pathname === '/platform/health') return platformHealthResponse(request, env, ctx);
