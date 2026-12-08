@@ -153,7 +153,7 @@ async function openProduct(){
       <label class="field"><span>Unidades por formato</span><input name="unitsPerOrderUnit" type="number" min="0.001" step="0.001" value="1" inputmode="decimal"></label>
       <label class="field"><span>Marca (opcional)</span><input name="brand"></label>
       <label class="field"><span>Variante/contenido</span><input name="variant" placeholder="Ej: 1 litro"></label>
-      <label class="field"><span>Código de barras</span><input name="barcode" inputmode="numeric"></label>
+      <details class="nv-advanced full"><summary>Información avanzada</summary><div class="form-grid"><label class="field"><span>Código de barras</span><input name="barcode" inputmode="numeric"></label></div></details>
       <label class="field"><span>Unidad de inventario</span><select name="baseUnit"><option value="unidad">Unidad</option><option value="kg">Kg</option><option value="litro">Litro</option></select></label>
       <div class="full">
         <span class="field-label">Centros de costo</span>
