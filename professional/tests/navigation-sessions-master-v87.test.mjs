@@ -44,7 +44,8 @@ assert.match(settingsApi,/logoKey: text\(raw\.logoKey \?\? previous\.logoKey/,'l
 assert.match(settingsApi,/verifyLocationLogo/,'local logo ownership/type must be validated server-side');
 assert.match(settingsApi,/'location-logo'/,'local logo validation must require the proper file purpose');
 
-assert.match(sessionPolicy,/SESSION_IDLE_TIMEOUT_DAYS=30/,'inactive sessions must expire after a long inactivity window');
+assert.match(sessionPolicy,/SESSION_IDLE_TIMEOUT_HOURS=16/,'idle lifetime must be 16 hours');
+assert.match(sessionPolicy,/SESSION_ABSOLUTE_TIMEOUT_DAYS=7/,'absolute lifetime must be seven days');
 assert.match(sessionPolicy,/session_expired/,'expired tokens must return a dedicated session expiry code');
 assert.match(sessionPolicy,/UPDATE sessions SET revoked_at=/,'stale sessions must be revoked instead of remaining active forever');
 assert.match(sessionPolicy,/slice\(0,50\)/,'active session list must stay bounded');
@@ -65,3 +66,18 @@ assert.match(sw,/CACHE_VERSION=self\.NUVASTO_CACHE/,'installed PWA cache identit
 assert.match(sw,/deleteStaleNuvastoCaches/,'activation must remove every stale Nuvasto generation');
 assert.match(sw,/app-location-identity\.js/,'local profile must be available to installed PWAs');
 console.log('navigation, sessions and master-order contracts: OK');
+
+{
+ const {sessionExpiry,assertSessionLifetime}=await import('../worker/src/session-policy-v87.js');
+ const now=Date.parse('2026-12-08T12:00:00Z'),iso=value=>new Date(value).toISOString(),hour=3600000,day=24*hour;
+ assert.equal(sessionExpiry({createdAt:iso(now-day),lastSeenAt:iso(now-hour)},now),null);
+ assert.equal(sessionExpiry({createdAt:iso(now-day),lastSeenAt:iso(now-16*hour)},now),'idle');
+ assert.equal(sessionExpiry({createdAt:iso(now-7*day),lastSeenAt:iso(now-hour)},now),'absolute');
+ assert.equal(sessionExpiry({createdAt:'bad',lastSeenAt:iso(now)},now),'invalid');
+ assert.equal(sessionExpiry({createdAt:iso(now-hour),lastSeenAt:iso(now),revokedAt:iso(now)},now),'revoked');
+ let revoked=0;const env={DB:{prepare(sql){assert.match(sql,/revoked_at IS NULL/);return{bind(){return{async run(){revoked++}}}}}}};
+ await assert.rejects(assertSessionLifetime(env,{id:'s',created_at:iso(now-7*day),last_seen_at:iso(now-hour)},now),{code:'session_expired'});
+ assert.equal(revoked,1);
+ await assertSessionLifetime(env,{id:'s',created_at:iso(now-day),last_seen_at:iso(now-hour)},now);assert.equal(revoked,1);
+ console.log('P0 session lifetime PASS: exact idle/absolute boundaries and expiry revocation');
+}
