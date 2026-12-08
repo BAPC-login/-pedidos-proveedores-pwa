@@ -73,6 +73,17 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       }finally{await page.locator('#mainContent > section').first().evaluate((el,c)=>el.classList.add(c),cls);await page.evaluate(value=>{document.documentElement.dataset.theme=value.theme;document.documentElement.style.colorScheme=value.scheme},original)}
     };
     await visualEvidence('.nv-ops-dashboard','#v82DashboardContent .v82-kpi','dashboard');
+    const alignment=await page.locator('#v82DashboardContent .v82-kpi').first().evaluate(el=>{const n=el.querySelector('strong'),a=el.getBoundingClientRect(),b=n.getBoundingClientRect();return{centerDelta:Math.abs((a.left+a.right-b.left-b.right)/2),align:getComputedStyle(n).textAlign}});
+    assert.ok(alignment.centerDelta<2&&alignment.align==='center','KPI centered inside its cell');
+    const snapshot=async(name)=>{
+      if(process.env.NUVASTO_VISUAL_QA!=='1')return;
+      const fs=await import('node:fs/promises'),dir=process.env.NUVASTO_VISUAL_DIR||'/tmp/nuvasto-visual';
+      await fs.mkdir(dir,{recursive:true});
+      const original=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,scheme:document.documentElement.style.colorScheme}));
+      try{for(const theme of ['dark','light']){await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=value},theme);await page.screenshot({path:dir+'/'+label.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-v117-'+name+'-'+theme+'.png',animations:'disabled'})}}
+      finally{await page.evaluate(value=>{document.documentElement.dataset.theme=value.theme;document.documentElement.style.colorScheme=value.scheme},original)}
+    };
+    await snapshot('dashboard');
     await page.locator('[data-v113-detail="invoices"]').first().click();
     await page.locator('#v113DrillRows').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('#v113DrillRows')?.textContent.includes('Cargando'));
@@ -94,6 +105,14 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       }
       await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=''},original);
     }
+    const advanced=page.locator('#modalBody .nv-advanced');
+    assert.equal(await advanced.count(),1);
+    assert.equal(await advanced.evaluate(node=>node.open),false);
+    assert.equal(await page.locator('#modalBody input[name="barcode"]').isVisible(),false);
+    await advanced.locator('summary').click();
+    assert.equal(await page.locator('#modalBody input[name="barcode"]').isVisible(),true);
+    await advanced.locator('summary').click();
+    await snapshot('product-form');
     const newName='QA producto navegador '+Date.now();
     await page.locator('#modalBody input[name="name"]').fill(newName);
     await page.locator('#modalBody select[name="supplierId"]').selectOption({index:1});
@@ -202,6 +221,39 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       await page.locator('#modal').waitFor({state:'hidden',timeout:30000});
       assert.equal((await call('/api/orders/'+encodeURIComponent(orderId))).order.status,'closed');
       await page.locator('[data-v32-order-card="'+orderId+'"]').waitFor({state:'detached',timeout:30000});
+      assert.equal(await page.locator('.side-nav [data-view="history"],.bottom-nav [data-view="history"]').count(),0,'one navigation destination');
+      await page.locator('[data-nv-order-mode="history"]').click();
+      await page.locator('.nv-unified-orders [data-v32-order-card="'+orderId+'"]').waitFor({state:'visible',timeout:30000});
+      assert.equal(await page.locator('[data-nv-order-mode="history"]').getAttribute('aria-pressed'),'true');
+      await snapshot('history');
+      const historyRow=page.locator('.nv-unified-orders [data-v32-order-card="'+orderId+'"]');
+      assert.equal(await historyRow.evaluate(el=>getComputedStyle(el).borderTopLeftRadius),'0px','history uses grouped row');
+      assert.equal(await historyRow.locator('.nv-order-total').count(),1);
+      assert.equal(await page.locator('.bottom-nav [data-view="orders"]').getAttribute('class').then(c=>c.includes('active')),true);
+      await page.locator('[data-nv-order-mode="orders"]').click();
+      await page.locator('[data-nv-order-mode="orders"][aria-pressed="true"]').waitFor({state:'visible'});
+      // Touch events are dispatched on non-interactive whitespace, not controls.
+      const swipe=async(dx)=>page.locator('.nv-unified-orders .nv-order-section-label').evaluate((el,delta)=>{
+        const x=innerWidth/2,y=200;
+        for(const [type,px] of [['touchstart',x],['touchend',x+delta]]){
+          const event=new Event(type,{bubbles:true});const touch={clientX:px,clientY:y};
+          Object.defineProperties(event,{touches:{value:type==='touchstart'?[touch]:[]},changedTouches:{value:[touch]}});
+          el.dispatchEvent(event);
+        }
+      },dx);
+      // A selected segment is painted before its asynchronous data request completes.
+      // Wait for the real route completion, not merely the new segment markup.
+      const settled=async(mode)=>{await page.locator('[data-nv-order-mode="'+mode+'"][aria-pressed="true"]').waitFor({state:'visible'});await page.waitForFunction(value=>location.hash==='#/'+value&&!document.documentElement.hasAttribute('aria-busy')&&!document.querySelector('#v32OrderGrid .v32-skeleton'),mode);assert.equal(await page.locator('.nv-unified-orders [role="alert"]').count(),0)};
+      await settled('orders');
+      await swipe(-100);await settled('history');
+      await swipe(100);await settled('orders');
+      await snapshot('orders');
+      try{await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('receiving')})}catch(error){console.error('Receiving navigation diagnostic',label,JSON.stringify({trace:trace.slice(-25),apiFaults,faults}));throw error}
+      await page.locator('.v41-page').waitFor({state:'visible'});await snapshot('receiving');
+      await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('suppliers')});
+      await page.locator('.supplier-v94-grid').waitFor({state:'visible'});await snapshot('suppliers');
+            console.log('Unified orders tabs, legacy routes, advanced disclosure and swipe PASS',label);
+
       console.log('Compact menus and receipt-to-close PASS: '+label);
     }
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('audit')});
