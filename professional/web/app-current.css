@@ -238,3 +238,19 @@ html :is(#modal,.v32-drawer) :is(button,summary,input,select,textarea):focus-vis
  #mainContent .nv-ops-dashboard .v82-kpi{padding:var(--nv-ops-space-12) var(--nv-ops-space-8)!important}
 }
 @media(prefers-reduced-motion:reduce){#mainContent .nv-unified-orders, #mainContent .nv-order-segments button{animation:none!important;transition:none!important}}
+
+/* Supplier and amount occupy the first reading line; operational details stay below. */
+#mainContent .nv-unified-orders .v32-card-head{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,.85fr);align-items:start!important}
+#mainContent .nv-unified-orders .nv-order-identity{min-width:0}
+#mainContent .nv-unified-orders .nv-order-identity .eyebrow{display:block;margin-top:var(--nv-ops-space-4)}
+#mainContent .nv-unified-orders .nv-order-total{display:grid;gap:var(--nv-ops-space-4);text-align:right;justify-items:end;min-width:0}
+#mainContent .nv-unified-orders .nv-order-total>strong{font-size:18px;line-height:1.2;font-weight:650;overflow-wrap:anywhere}
+#mainContent .nv-unified-orders .nv-order-total>small{font-size:12px;color:var(--nv-ops-muted)}
+#mainContent .nv-unified-orders .nv-order-total .v32-chip{max-width:100%;min-height:0}
+#mainContent .nv-unified-orders .v32-metrics{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+#appShell:has(.nv-unified-orders #v32NewOrder) #primaryAction,#appShell:has(.nv-ops-dashboard .v82-head [data-action="new-order"]) #primaryAction{display:none!important}
+@media(max-width:920px){
+ #appShell .bottom-nav{grid-template-columns:repeat(4,minmax(0,1fr))!important;border-radius:var(--nv-ops-radius)!important}
+ #appShell #mobileCreate{display:none!important}
+ #mainContent .nv-unified-orders .nv-order-total>strong{font-size:16px}
+}
