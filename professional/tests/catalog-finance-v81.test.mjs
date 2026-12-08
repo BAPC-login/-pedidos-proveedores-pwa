@@ -96,3 +96,12 @@ try{
  }
  console.log('Cost center aggregation: 20 equivalent scope/filter cases, zero-count and cross-tenant negative cases, indexed independent counts PASS');
 }finally{db.close()}
+
+{
+ const {secureFileHeaders}=await import('../worker/src/storage.js');
+ for(const mime of ['text/html','image/svg+xml','application/javascript','application/xml']){
+  const h=secureFileHeaders({content_type:mime,file_name:'qa.txt'});assert.equal(h.get('Content-Type'),'application/octet-stream');assert.match(h.get('Content-Disposition'),/^attachment/);assert.match(h.get('Cache-Control'),/no-store/);
+ }
+ assert.match(secureFileHeaders({content_type:'application/pdf',file_name:'qa.pdf'}).get('Content-Disposition'),/^inline/);
+ console.log('P0 private file response PASS: unsafe types attachment, safe PDF preview, no-store');
+}
