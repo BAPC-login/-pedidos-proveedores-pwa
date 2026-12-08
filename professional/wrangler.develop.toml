@@ -34,3 +34,11 @@ binding = "DB"
 
 [[r2_buckets]]
 binding = "FILES"
+
+# Isolated namespace per environment; approximate local-colo credential throttling.
+[[ratelimits]]
+name = "AUTH_RATE_LIMITER"
+namespace_id = "7101902"
+[ratelimits.simple]
+limit = 30
+period = 60
