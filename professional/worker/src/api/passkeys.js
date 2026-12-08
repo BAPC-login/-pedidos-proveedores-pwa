@@ -83,7 +83,7 @@ function parseClientData(encoded,expectedType){
 async function validateChallenge(env,{challengeId,userId,orgId,ceremony,challenge}){
   const row=await env.DB.prepare('SELECT id,challenge_hash,expires_at FROM webauthn_challenges WHERE id=? AND user_id=? AND org_id=? AND ceremony=?').bind(challengeId,userId,orgId,ceremony).first();
   if(!row)throw new HttpError(400,'El desafío biométrico ya no es válido','passkey_challenge_invalid');
-  await env.DB.prepare('DELETE FROM webauthn_challenges WHERE id=?').bind(challengeId).run();
+  const consumed=await env.DB.prepare('DELETE FROM webauthn_challenges WHERE id=? AND user_id=? AND org_id=? AND ceremony=?').bind(challengeId,userId,orgId,ceremony).run();if(Number(consumed.meta?.changes||0)!==1)throw new HttpError(400,'El desafío biométrico ya no es válido','passkey_challenge_invalid');
   if(Date.parse(row.expires_at)<=Date.now())throw new HttpError(400,'El desafío biométrico expiró','passkey_challenge_expired');
   const actualHash=await sha256(challenge);if(actualHash!==row.challenge_hash)throw new HttpError(400,'El desafío biométrico no coincide','passkey_challenge_invalid');
 }
