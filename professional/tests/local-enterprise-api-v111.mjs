@@ -30,3 +30,12 @@ for(const query of ['limit=1','limit=60','limit=100','q=Producto&limit=60']){
 console.log('Local workerd D1 catalog metrics '+JSON.stringify(observed));
 assert.equal((await api.statistics({months:1})).financeVisible,true);
 console.log('Local API and agent client PASS: synthetic event created, scoped catalog and analytics');
+
+// No public AI extraction or paid health probe, including authenticated HTTP.
+// Local QA never sends an invoice or calls the provider.
+for(const headers of [{},{Origin:LOCAL_ORIGIN},{Authorization:'Bearer '+token}]){
+ const response=await fetch(LOCAL_ORIGIN+'/v1/invoices/analyze',{method:'POST',headers,body:'not parsed',redirect:'error'});
+ assert.equal(response.status,404);assert.equal(response.headers.get('Cache-Control'),'no-store');
+}
+const passive=await fetch(LOCAL_ORIGIN+'/health?probe=1',{redirect:'error'});assert.equal(passive.status,200);assert.equal((await passive.json()).probe,undefined);
+console.log('P0 public AI boundary PASS: anonymous and authenticated legacy extraction denied; health passive');
