@@ -94,6 +94,13 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       }
       await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=''},original);
     }
+    const advanced=page.locator('#modalBody .nv-advanced');
+    assert.equal(await advanced.count(),1);
+    assert.equal(await advanced.evaluate(node=>node.open),false);
+    assert.equal(await page.locator('#modalBody input[name="barcode"]').isVisible(),false);
+    await advanced.locator('summary').click();
+    assert.equal(await page.locator('#modalBody input[name="barcode"]').isVisible(),true);
+    await advanced.locator('summary').click();
     const newName='QA producto navegador '+Date.now();
     await page.locator('#modalBody input[name="name"]').fill(newName);
     await page.locator('#modalBody select[name="supplierId"]').selectOption({index:1});
@@ -202,6 +209,25 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       await page.locator('#modal').waitFor({state:'hidden',timeout:30000});
       assert.equal((await call('/api/orders/'+encodeURIComponent(orderId))).order.status,'closed');
       await page.locator('[data-v32-order-card="'+orderId+'"]').waitFor({state:'detached',timeout:30000});
+      assert.equal(await page.locator('.side-nav [data-view="history"],.bottom-nav [data-view="history"]').count(),0,'one navigation destination');
+      await page.locator('[data-nv-order-mode="history"]').click();
+      await page.locator('.nv-unified-orders [data-v32-order-card="'+orderId+'"]').waitFor({state:'visible',timeout:30000});
+      assert.equal(await page.locator('[data-nv-order-mode="history"]').getAttribute('aria-pressed'),'true');
+      await page.locator('[data-nv-order-mode="orders"]').click();
+      await page.locator('[data-nv-order-mode="orders"][aria-pressed="true"]').waitFor({state:'visible'});
+      // Touch events are dispatched on non-interactive whitespace, not controls.
+      const swipe=async(dx)=>page.locator('.nv-unified-orders .nv-order-section-label').evaluate((el,delta)=>{
+        const x=innerWidth/2,y=200;
+        for(const [type,px] of [['touchstart',x],['touchend',x+delta]]){
+          const event=new Event(type,{bubbles:true});const touch={clientX:px,clientY:y};
+          Object.defineProperties(event,{touches:{value:type==='touchstart'?[touch]:[]},changedTouches:{value:[touch]}});
+          el.dispatchEvent(event);
+        }
+      },dx);
+      await swipe(-100);await page.locator('[data-nv-order-mode="history"][aria-pressed="true"]').waitFor({state:'visible'});
+      await swipe(100);await page.locator('[data-nv-order-mode="orders"][aria-pressed="true"]').waitFor({state:'visible'});
+      console.log('Unified orders tabs, legacy routes, advanced disclosure and swipe PASS',label);
+
       console.log('Compact menus and receipt-to-close PASS: '+label);
     }
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('audit')});
