@@ -1,3 +1,4 @@
+import {assertSessionLifetime} from './session-policy-v87.js';
 import {
   HttpError,
   ROLES,
@@ -62,8 +63,9 @@ export async function authenticate(request, env, {optional = false} = {}) {
   `).bind(tokenHash).first();
   if (!row) throw new HttpError(401, 'La sesión fue revocada o no es válida', 'session_revoked');
   const qaSlug=requiredQaSlug(env,row.email);if(qaSlug&&row.org_slug!==qaSlug)throw new HttpError(401,'Sesión QA fuera del entorno autorizado','qa_scope_mismatch');
+  await assertSessionLifetime(env,row);
   const lastSeenMs=Date.parse(String(row.last_seen_at||row.session_created_at||''))||0,nowMs=Date.now();
-  if(nowMs-lastSeenMs>=SESSION_TOUCH_INTERVAL_MS)env.DB.prepare('UPDATE sessions SET last_seen_at=? WHERE id=?').bind(new Date(nowMs).toISOString(),row.session_id).run().catch(()=>{});
+  if(nowMs-lastSeenMs>=SESSION_TOUCH_INTERVAL_MS){const stamp=new Date(nowMs).toISOString();await env.DB.prepare('UPDATE sessions SET last_seen_at=? WHERE id=? AND revoked_at IS NULL AND COALESCE(last_seen_at,created_at)<?').bind(stamp,row.session_id,stamp).run().catch(error=>console.warn('session_touch_failed',error?.code||'storage_error'))}
   return {sessionId: row.session_id,userId: row.user_id,orgId: row.org_id,email: row.email,displayName: row.display_name,profile: safeJson(row.profile_json, {}),role: row.role,locationScope: safeJson(row.location_scope, []),organization: {id: row.org_id, name: row.org_name, slug: row.org_slug, plan: row.plan},isPlatformOwner: Boolean(row.is_platform_owner)};
 }
 
