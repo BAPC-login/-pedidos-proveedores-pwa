@@ -281,3 +281,17 @@ html :is(#modal,.v32-drawer) :is(button,summary,input,select,textarea):focus-vis
 #mainContent .v41-badge.danger,#mainContent .v44-state.danger{color:var(--nv-ops-danger)!important}
 #mainContent :is(.v41-page,.v44-page,.v104-finance,.supplier-v94,.v32-page:has(.v33-doc-list)) :is(button,input,select):focus-visible{outline:2px solid var(--nv-ops-action)!important;outline-offset:2px}
 @media(max-width:680px){#mainContent :is(.v41-list,.v44-list,.v33-doc-list,.supplier-v94-grid),#modalBody :is(.v30-item-list,.v104-impact-list,.v104-finish-lines){padding-inline:var(--nv-ops-space-12)!important}}
+
+/* Review of actual WebKit evidence: keep the reference's left-aligned title,
+   remove the clipped redundant search label without losing its accessible name. */
+#mainContent .nv-unified-orders .v32-head{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;text-align:left!important;flex-wrap:wrap}
+#mainContent .nv-unified-orders .v32-head>div:first-child{flex:1 1 auto;min-width:0;text-align:left!important}
+#mainContent .nv-unified-orders .v32-head h2{text-align:left!important}
+#mainContent .nv-unified-orders .v32-head-actions{flex:0 1 auto;justify-content:flex-end!important}
+#mainContent .nv-unified-orders .v32-search{position:relative;min-width:0}
+#mainContent .nv-unified-orders .v32-search .sr-only{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)!important;white-space:nowrap!important;padding:0!important;margin:-1px!important;border:0!important}
+#mainContent .nv-unified-orders .v32-search input{border-radius:var(--nv-ops-radius)!important;text-overflow:ellipsis}
+#mainContent .nv-unified-orders .v32-toolbar{align-items:center!important}
+#mainContent .nv-unified-orders #v32OrderGrid>.v32-card+.v32-card{border-top:0!important;position:relative}
+#mainContent .nv-unified-orders #v32OrderGrid>.v32-card+.v32-card::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:var(--nv-ops-divider);transform:scaleY(.5);transform-origin:top;pointer-events:none}
+@media(max-width:680px){#mainContent .nv-unified-orders .v32-head-actions .btn{padding-inline:var(--nv-ops-space-12)!important;white-space:normal}}
