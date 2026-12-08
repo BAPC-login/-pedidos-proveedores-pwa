@@ -1,3 +1,4 @@
+import legacyAiWorker from '../../../../worker/src/index.js';
 import {
   HttpError,
   ROLES,
@@ -202,7 +203,6 @@ export async function analyzeInvoice(request, env, actor) {
   const limits = planFor(actor.organization.plan);
   const used = await usageValue(env, actor.orgId, 'ai_documents');
   if (used >= limits.aiDocumentsPerMonth) throw new HttpError(402, 'Límite mensual de documentos con IA alcanzado', 'plan_limit');
-  const endpoint = String(env.AI_ENDPOINT || 'https://pedidos-pro-ai.botreservasmultilocal.workers.dev').replace(/\/$/, '');
   const form = await request.formData();
   const file = form.get('file');
   if (!(file instanceof File)) throw new HttpError(400, 'Adjunta una factura', 'missing_file');
@@ -218,11 +218,11 @@ export async function analyzeInvoice(request, env, actor) {
   context.organizationId = actor.orgId;
   context.requestedBy = actor.userId;
   upstream.append('context', JSON.stringify(context));
-  const response = await fetch(`${endpoint}/v1/invoices/analyze`, {
+  const response = await legacyAiWorker.fetch(new Request('https://internal.invalid/v1/invoices/analyze', {
     method: 'POST',
     headers: {'X-Pedidos-Client': 'professional-v2'},
     body: upstream
-  });
+  }), env);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload.ok) throw new HttpError(502, payload.error || 'La IA no pudo analizar la factura', 'ai_failed', payload.attempts || null);
   await incrementUsage(env, actor.orgId, 'ai_documents', 1);
