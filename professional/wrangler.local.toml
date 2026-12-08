@@ -21,3 +21,11 @@ remote = false
 binding = "FILES"
 bucket_name = "nuvasto-local-only-files"
 remote = false
+
+# Isolated namespace per environment; approximate local-colo credential throttling.
+[[ratelimits]]
+name = "AUTH_RATE_LIMITER"
+namespace_id = "7101903"
+[ratelimits.simple]
+limit = 30
+period = 60
