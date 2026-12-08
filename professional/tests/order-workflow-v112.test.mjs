@@ -40,3 +40,18 @@ assert.equal(receptionPrefill({quantityOrdered:4,quantityReceived:1,unitsPerOrde
 for(const role of ['owner','admin','receiver','finance','readonly']){const views=navigationGroups({role,purchaseContexts:true}).flatMap(g=>g.items.map(i=>i.view));assert.equal(new Set(views).size,views.length);assert.equal(views.includes('finance'),['owner','admin','finance'].includes(role))}
 db.close();
 console.log('v112: stable history, late invoice link, scope, editable receipt and canonical menu PASS');
+
+{
+ const {scopedOrderReference}=await import('../worker/src/api/operations-v41.js');
+ const {DatabaseSync}=await import('node:sqlite'),fixture=new DatabaseSync(':memory:');
+ fixture.exec("CREATE TABLE orders(id TEXT PRIMARY KEY,org_id TEXT,location_id TEXT);INSERT INTO orders VALUES('oa','a','a1'),('oa2','a','a2'),('ob','b','b1')");
+ const env={DB:{prepare(sql){return{bind(...args){return{async first(){return fixture.prepare(sql).get(...args)}}}}}}};
+ try{
+  assert.equal((await scopedOrderReference(env,{orgId:'a',locationScope:['a1']},'oa')).id,'oa');
+  await assert.rejects(scopedOrderReference(env,{orgId:'a',locationScope:['a1']},'oa2'),{status:404});
+  await assert.rejects(scopedOrderReference(env,{orgId:'a',locationScope:['*']},'ob'),{status:404});
+  await assert.rejects(scopedOrderReference(env,{orgId:'a',locationScope:[]},'oa'),{status:404});
+  assert.equal((await scopedOrderReference(env,{orgId:'a',locationScope:['*']},'oa2')).id,'oa2');
+  console.log('Order location reference PASS: same scope, wrong location, other organization, empty scope, owner');
+ }finally{fixture.close()}
+}
