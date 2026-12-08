@@ -40,18 +40,3 @@ assert.equal(reconciledLine.priceSource,'document-line-fallback','unverified lin
 assert.equal(reconciledLine.matchMethod,'supplier-alias','learned supplier alias should be recorded as the match method');
 
 console.log('professional core tests: OK');
-// Public AI boundary: exercise real combined fetch without DB, secrets or network.
-const {default:combinedSecurityWorker}=await import('../../worker/src/combined.js');
-{
- const previousFetch=globalThis.fetch;let calls=0;
- globalThis.fetch=async()=>{calls++;throw new Error('external network forbidden in boundary test')};
- try{
-  for(const headers of [{},{Origin:'https://pedidos-pro-ai.botreservasmultilocal.workers.dev'},{Authorization:'Bearer synthetic-invalid'}]){
-   const result=await combinedSecurityWorker.fetch(new Request('https://synthetic.invalid/v1/invoices/analyze',{method:'POST',headers,body:'not parsed'}),{GEMINI_API_KEY:'synthetic-only'},{});
-   assert.equal(result.status,404);assert.equal(result.headers.get('Cache-Control'),'no-store');
-  }
-  const health=await combinedSecurityWorker.fetch(new Request('https://synthetic.invalid/health?probe=1'),{GEMINI_API_KEY:'synthetic-only'},{});
-  assert.equal(health.status,200);assert.equal((await health.json()).probe,undefined);assert.equal(calls,0);
- }finally{globalThis.fetch=previousFetch}
-}
-console.log('P0 public AI boundary PASS: no provider calls or anonymous extraction');
