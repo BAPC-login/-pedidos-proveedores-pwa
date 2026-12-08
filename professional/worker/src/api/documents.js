@@ -15,7 +15,7 @@ import {
   uuid
 } from '../core.js';
 import {writeAudit} from '../auth.js';
-import {linkExistingFile, recordSnapshot, storeFile} from '../storage.js';
+import {linkExistingFile, recordSnapshot, storeFile, secureFileHeaders} from '../storage.js';
 import {Buffer} from 'node:buffer';
 
 const FILE_CHUNK_BYTES = 128 * 1024;
@@ -309,15 +309,7 @@ export async function getFile(env, actor, key) {
       throw new HttpError(404, 'Contenido de archivo no encontrado', 'not_found');
     }
     const body = Buffer.concat(chunks);
-    return new Response(body, {
-      headers: {
-        'Content-Type': record.content_type || 'application/octet-stream',
-        'Content-Length': String(body.byteLength),
-        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(record.file_name || 'archivo')}`,
-        'Cache-Control': 'private, max-age=60',
-        'X-Content-Type-Options': 'nosniff'
-      }
-    });
+    return new Response(body,{headers:secureFileHeaders(record,{},body.byteLength)});
   }
 
   if (!env.FILES) throw new HttpError(404, 'Archivo no encontrado', 'not_found');
@@ -325,9 +317,7 @@ export async function getFile(env, actor, key) {
   if (!object) throw new HttpError(404, 'Archivo no encontrado', 'not_found');
   const headers = new Headers();
   object.writeHttpMetadata(headers);
-  headers.set('Cache-Control', 'private, max-age=60');
-  headers.set('X-Content-Type-Options', 'nosniff');
-  return new Response(object.body, {headers});
+  return new Response(object.body,{headers:secureFileHeaders(record,headers)});
 }
 
 export async function auditLog(env, actor, url) {
