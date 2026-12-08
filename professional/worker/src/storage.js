@@ -40,10 +40,24 @@ export async function readStoredBytes(env,actor,key){
   if(!env.FILES)throw new HttpError(503,'R2 no está habilitado para este archivo','storage_unavailable');const object=await env.FILES.get(record.storage_key);if(!object)throw new HttpError(404,'Contenido de archivo no encontrado','not_found');return{bytes:new Uint8Array(await object.arrayBuffer()),name:record.file_name,contentType:record.content_type||'application/octet-stream'};
 }
 
+// Treat stored content metadata as untrusted. Never render an arbitrary active
+// document on the application origin; preserve safe raster/PDF previews.
+const INLINE_FILE_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/gif','image/webp','image/avif','image/heic','image/heif']);
+export function secureFileHeaders(record,base={},length=null){
+ const headers=new Headers(base),type=String(record.content_type||'').split(';')[0].trim().toLowerCase(),inline=INLINE_FILE_TYPES.has(type);
+ headers.set('Content-Type',inline?type:'application/octet-stream');
+ headers.set('Content-Disposition',`${inline?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(record.file_name||'archivo')}`);
+ headers.set('Cache-Control','private, no-store, max-age=0');
+ headers.set('X-Content-Type-Options','nosniff');
+ if(!inline)headers.set('Content-Security-Policy',"sandbox; default-src 'none'");
+ if(length!==null)headers.set('Content-Length',String(length));
+ return headers;
+}
+
 export async function getStoredFile(env,actor,key){
   const record=await env.DB.prepare('SELECT id, storage_key, file_name, content_type, size_bytes FROM files WHERE org_id = ? AND storage_key = ?').bind(actor.orgId,key).first();if(!record)throw new HttpError(404,'Archivo no encontrado','not_found');
-  if(record.storage_key.startsWith('d1/')){const result=await env.DB.prepare('SELECT data_base64 FROM file_chunks WHERE file_id = ? ORDER BY chunk_index').bind(record.id).all(),chunks=(result.results||[]).map(row=>Buffer.from(String(row.data_base64||''),'base64'));if(!chunks.length&&Number(record.size_bytes||0)>0)throw new HttpError(404,'Contenido de archivo no encontrado','not_found');const body=Buffer.concat(chunks);return new Response(body,{headers:{'Content-Type':record.content_type||'application/octet-stream','Content-Length':String(body.byteLength),'Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(record.file_name||'archivo')}`,'Cache-Control':'private, max-age=60','X-Content-Type-Options':'nosniff'}})}
-  if(!env.FILES)throw new HttpError(503,'R2 no está habilitado para este archivo','storage_unavailable');const object=await env.FILES.get(record.storage_key);if(!object)throw new HttpError(404,'Contenido de archivo no encontrado','not_found');const headers=new Headers();object.writeHttpMetadata(headers);headers.set('Content-Disposition',`inline; filename*=UTF-8''${encodeURIComponent(record.file_name||'archivo')}`);headers.set('Cache-Control','private, max-age=60');headers.set('X-Content-Type-Options','nosniff');return new Response(object.body,{headers});
+  if(record.storage_key.startsWith('d1/')){const result=await env.DB.prepare('SELECT data_base64 FROM file_chunks WHERE file_id = ? ORDER BY chunk_index').bind(record.id).all(),chunks=(result.results||[]).map(row=>Buffer.from(String(row.data_base64||''),'base64'));if(!chunks.length&&Number(record.size_bytes||0)>0)throw new HttpError(404,'Contenido de archivo no encontrado','not_found');const body=Buffer.concat(chunks);return new Response(body,{headers:secureFileHeaders(record,{},body.byteLength)})}
+  if(!env.FILES)throw new HttpError(503,'R2 no está habilitado para este archivo','storage_unavailable');const object=await env.FILES.get(record.storage_key);if(!object)throw new HttpError(404,'Contenido de archivo no encontrado','not_found');const headers=new Headers();object.writeHttpMetadata(headers);return new Response(object.body,{headers:secureFileHeaders(record,headers)});
 }
 
 export async function recordSnapshot(env,actor,{entityType,entityId,locationId=null,revision=1,snapshot}){await env.DB.prepare('INSERT INTO entity_snapshots (id, org_id, location_id, entity_type, entity_id, revision, snapshot_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(uuid(),actor.orgId,locationId,entityType,entityId,Number(revision||1),JSON.stringify(snapshot),nowIso()).run()}
