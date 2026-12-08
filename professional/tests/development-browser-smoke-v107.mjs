@@ -36,6 +36,43 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     assert.equal(await page.locator('#startupScreen').evaluate(node=>getComputedStyle(node).display),'none','launch overlay cannot cover authenticated shell');
     await page.locator('#v82DashboardFilters').waitFor({state:'visible',timeout:10000});
     await page.locator('#v82DashboardContent .v82-kpis').first().waitFor({state:'visible',timeout:60000});
+    // Render the same authenticated synthetic data with opt-in visual styles disabled/enabled.
+    // These are actual browser screenshots, not design mockups or a separate old deployment.
+    const visualEvidence=async(scope,selector,screen)=>{
+      if(process.env.NUVASTO_VISUAL_QA!=='1')return;
+      const root=page.locator(scope),target=page.locator(selector).first();
+      await root.waitFor({state:'visible'});await target.waitFor({state:'visible'});
+      const original=await page.evaluate(()=>({theme:document.documentElement.dataset.theme,scheme:document.documentElement.style.colorScheme}));
+      const fs=await import('node:fs/promises'),dir=process.env.NUVASTO_VISUAL_DIR||'/tmp/nuvasto-visual';
+      await fs.mkdir(dir,{recursive:true});
+      const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+      const cls=scope.slice(1);
+      try{
+        for(const theme of ['dark','light']){
+          await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.style.colorScheme=value},theme);
+          await root.evaluate((el,c)=>el.classList.remove(c),cls);
+          // Capture page, not the complete long scroll surface.
+          await target.scrollIntoViewIfNeeded();
+          await page.screenshot({path:dir+'/'+slug+'-'+screen+'-'+theme+'-before.png',animations:'disabled'});
+          const restored=page.locator('#mainContent > section').first();
+          await restored.evaluate((el,c)=>el.classList.add(c),cls);
+          await target.scrollIntoViewIfNeeded();
+          await page.screenshot({path:dir+'/'+slug+'-'+screen+'-'+theme+'-after.png',animations:'disabled'});
+          const data=await target.evaluate(el=>{
+            const cs=getComputedStyle(el),r=el.getBoundingClientRect();
+            const shell=document.querySelector('#mainContent').getBoundingClientRect();
+            const buttons=[...el.querySelectorAll('button')].filter(b=>b.getClientRects().length).map(b=>({height:b.getBoundingClientRect().height,width:b.getBoundingClientRect().width,text:b.textContent}));
+            return {background:cs.backgroundColor,radius:cs.borderTopLeftRadius,left:r.left,right:r.right,shellLeft:shell.left,shellRight:shell.right,buttons};
+          });
+          assert.equal(data.radius,'0px',screen+' grouped row');
+          assert.equal(data.background,'rgba(0, 0, 0, 0)',screen+' flattened row surface');
+          assert.ok(data.left>=data.shellLeft-2&&data.right<=data.shellRight+2,screen+' no row overflow');
+          for(const b of data.buttons)assert.ok(b.height>=43.5,screen+' touch height '+b.text);
+          console.log('VISUAL_QA',JSON.stringify({label,screen,theme,...data}));
+        }
+      }finally{await page.locator('#mainContent > section').first().evaluate((el,c)=>el.classList.add(c),cls);await page.evaluate(value=>{document.documentElement.dataset.theme=value.theme;document.documentElement.style.colorScheme=value.scheme},original)}
+    };
+    await visualEvidence('.nv-ops-dashboard','#v82DashboardContent .v82-kpi','dashboard');
     await page.locator('[data-v113-detail="invoices"]').first().click();
     await page.locator('#v113DrillRows').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('#v113DrillRows')?.textContent.includes('Cargando'));
@@ -43,6 +80,7 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
     await page.locator('#modalClose').click();
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('catalog')});
     await page.locator('#v32CatalogContent .v32-product-card').first().waitFor({state:'visible',timeout:30000});
+    await visualEvidence('.nv-ops-catalog','#v32CatalogContent .v32-product-card','products');
     await page.locator('#v32NewProduct').click();await page.getByRole('heading',{name:'Nuevo producto'}).waitFor({state:'visible'});
     if(process.env.NUVASTO_LOCAL_ONLY==='1'){
       const original=await page.evaluate(()=>document.documentElement.dataset.theme);
@@ -130,6 +168,7 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       const more=page.locator('[data-v114-order-more="'+orderId+'"]');
       await more.waitFor({state:'visible',timeout:30000});
       const card=more.locator('xpath=ancestor::article[1]');
+      await visualEvidence('.nv-ops-orders','[data-v32-order-card="'+orderId+'"]','orders');
       await more.click();await page.locator('#modal .v114-order-choices').waitFor({state:'visible'});
       const checkCompact=async()=>{
         const dimensions=await page.locator('#modalFrame').evaluate(el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,x:r.x,y:r.y,vw:innerWidth,vh:innerHeight,footer:getComputedStyle(document.querySelector('#modalFoot')).display,mode:document.querySelector('#modal').dataset.presentation}});
