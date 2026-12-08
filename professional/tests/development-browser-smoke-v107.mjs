@@ -241,10 +241,14 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
           el.dispatchEvent(event);
         }
       },dx);
-      await swipe(-100);await page.locator('[data-nv-order-mode="history"][aria-pressed="true"]').waitFor({state:'visible'});
-      await swipe(100);await page.locator('[data-nv-order-mode="orders"][aria-pressed="true"]').waitFor({state:'visible'});
+      // A selected segment is painted before its asynchronous data request completes.
+      // Wait for the real route completion, not merely the new segment markup.
+      const settled=async(mode)=>{await page.locator('[data-nv-order-mode="'+mode+'"][aria-pressed="true"]').waitFor({state:'visible'});await page.waitForFunction(value=>location.hash==='#/'+value&&!document.documentElement.hasAttribute('aria-busy')&&!document.querySelector('#v32OrderGrid .v32-skeleton'),mode);assert.equal(await page.locator('.nv-unified-orders [role="alert"]').count(),0)};
+      await settled('orders');
+      await swipe(-100);await settled('history');
+      await swipe(100);await settled('orders');
       await snapshot('orders');
-      await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('receiving')});
+      try{await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('receiving')})}catch(error){console.error('Receiving navigation diagnostic',label,JSON.stringify({trace:trace.slice(-25),apiFaults,faults}));throw error}
       await page.locator('.v41-page').waitFor({state:'visible'});await snapshot('receiving');
       await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('suppliers')});
       await page.locator('.supplier-v94-grid').waitFor({state:'visible'});await snapshot('suppliers');
