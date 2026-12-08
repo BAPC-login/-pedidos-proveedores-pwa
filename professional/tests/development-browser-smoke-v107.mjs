@@ -90,6 +90,21 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
       await page.waitForFunction(n=>document.querySelectorAll('.v32-matrix tbody tr').length>n,before);
       assert.ok(await page.locator('.v81-matrix-scroll').evaluate(el=>el.scrollLeft)>0,'append preserves horizontal offset');
       assert.ok(await page.locator('.v32-matrix tbody tr').count()>32,'later products must be appended');
+      // Scroll-only pagination must finish both views, with or without the observer.
+      const scrollLast=async(selector)=>{for(let i=0;i<12;i++){const progress=await page.evaluate(sel=>({count:document.querySelectorAll(sel).length,more:!!document.querySelector('#v81LoadMore'),button:!!document.querySelector('button#v81LoadMore')}),selector);assert.equal(progress.button,false,'no manual load-more button');if(!progress.more)return progress.count;await page.locator(selector).last().scrollIntoViewIfNeeded();await page.waitForFunction(({sel,n})=>document.querySelectorAll(sel).length>n||!document.querySelector('#v81LoadMore'),{sel:selector,n:progress.count},{timeout:10000})}throw Error('catalog did not exhaust scroll batches')};
+      const matrixTotal=await scrollLast('.v32-matrix tbody tr');
+      assert.ok(matrixTotal>=80);
+      const requestsBefore=fixtureRequests;
+      await page.locator('[data-v32-view="list"]').click();
+      await page.locator('#v32CatalogContent .v32-product-card').first().waitFor({state:'visible'});
+      assert.equal(await scrollLast('#v32CatalogContent .v32-product-card'),matrixTotal,'list and matrix reach all products');
+      assert.equal(fixtureRequests,requestsBefore,'append does not repeat matrix network fetch');
+      await page.evaluate(()=>{window.__qaCatalogObserver=window.IntersectionObserver;window.IntersectionObserver=undefined;document.querySelector('#v32CatalogSearch').value='QA scroll';document.querySelector('#v32CatalogSearch').dispatchEvent(new Event('input',{bubbles:true}))});
+      await page.waitForFunction(()=>document.querySelector('#v81CatalogCount')?.textContent.includes('80 productos'));
+      assert.equal(await scrollLast('#v32CatalogContent .v32-product-card'),80,'scroll fallback exhausts filtered products');
+      await page.evaluate(()=>{window.IntersectionObserver=window.__qaCatalogObserver;delete window.__qaCatalogObserver;document.querySelector('#v32CatalogSearch').value='';document.querySelector('#v32CatalogSearch').dispatchEvent(new Event('input',{bubbles:true}))});
+      await page.locator('[data-v32-view="matrix"]').click();
+      console.log('Catalog automatic pagination PASS: list, matrix, fallback, no duplicate matrix fetch',label);
       await page.unroute(route);
       await page.evaluate(async()=>{const {renderCatalogV32}=await import('/app-catalog.js');await renderCatalogV32()});
       await page.locator('.v81-matrix-scroll').waitFor({state:'visible'});
