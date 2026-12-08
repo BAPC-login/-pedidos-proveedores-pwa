@@ -52,3 +52,13 @@ html #modal #modalBody :is(input,select,textarea){transition-property:border-col
 html[data-theme=dark] #modal #modalBody :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea){background-color:#29292e!important;background-image:none!important}
 html[data-theme=dark] #modal #modalBody :is(input,select,textarea):disabled{background-color:#242428!important}
 @media(prefers-color-scheme:dark){html[data-theme=system] #modal #modalBody :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea){background-color:#29292e!important;background-image:none!important}html[data-theme=system] #modal #modalBody :is(input,select,textarea):disabled{background-color:#242428!important}}
+
+/* v115: compact, content-sized action dialogs, independent of full-screen form sheets. */
+html #modal[data-presentation="compact"]{width:min(400px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;height:auto!important;min-height:0!important;max-height:calc(100vh - 32px)!important;max-height:calc(100dvh - 32px)!important;inset:0!important;margin:auto!important;padding:0!important;align-items:center!important;border-radius:22px!important;overflow:visible!important}
+html #modal[data-presentation="compact"] #modalFrame[data-size="compact"]{width:100%!important;max-width:100%!important;height:auto!important;min-height:0!important;max-height:calc(100vh - 32px)!important;max-height:calc(100dvh - 32px)!important;display:grid!important;grid-template-rows:auto minmax(0,1fr)!important;border:1px solid var(--line)!important;border-radius:22px!important;overflow:hidden!important;animation:none!important;transform:none!important}
+html #modal[data-presentation="compact"] #modalBody{padding:10px 14px 14px!important;min-height:0!important;overflow:auto!important;overscroll-behavior:contain}
+html #modal[data-presentation="compact"] .modal-head{padding:14px 14px 10px!important;gap:10px!important}
+html #modal[data-presentation="compact"] #modalFoot[hidden]{display:none!important}
+html #modal[data-presentation="compact"] #modalClose{min-width:44px;min-height:44px}
+html #modal[data-presentation="compact"] .v114-order-choices{gap:6px}
+html #modal[data-presentation="compact"] .v114-order-choices .btn{white-space:normal;min-height:46px!important;text-align:left!important;justify-content:flex-start!important;padding:10px 14px!important;line-height:1.3}
