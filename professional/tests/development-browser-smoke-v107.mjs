@@ -255,6 +255,54 @@ for(const [engine,options,label] of [[webkit,devices['iPhone 15'],'iPhone WebKit
             console.log('Unified orders tabs, legacy routes, advanced disclosure and swipe PASS',label);
 
       console.log('Compact menus and receipt-to-close PASS: '+label);
+      // Actual master order modal: large synthetic catalogue, isolated draft endpoint.
+      const masterProductsRoute='**/api/products',masterDraftRoute='**/api/autosave*';
+      let masterRequests=0;
+      await page.route(masterProductsRoute,async interception=>{
+        const response=await interception.fetch(),payload=await response.json();masterRequests++;
+        const source=payload.products.find(p=>p.id===product.id);assert.ok(source);
+        payload.products=[...payload.products,...Array.from({length:170},(_,i)=>({...source,id:'qa-master-scroll-'+i,name:'QA master scroll '+String(i).padStart(3,'0')}))];
+        await interception.fulfill({response,json:payload});
+      });
+      await page.route(masterDraftRoute,interception=>interception.fulfill({json:{ok:true,draft:null}}));
+      await page.evaluate(async({fallback,loc,centerId})=>{
+        const {clearResponseCache}=await import('/app-core.js');clearResponseCache();
+        for(const key of Object.keys(localStorage))if(key.startsWith('nuvasto:master-draft:'))localStorage.removeItem(key);
+        if(fallback){window.__masterObserver=window.IntersectionObserver;window.IntersectionObserver=undefined}
+        const {openMasterOrder}=await import('/app-master-order.js');await openMasterOrder();
+        const location=document.querySelector('#orderFileLocation');if(location.tagName==='SELECT'){location.value=loc;location.dispatchEvent(new Event('change',{bubbles:true}))}
+        const center=document.querySelector('#orderFileCenter');center.value=centerId;center.dispatchEvent(new Event('change',{bubbles:true}));
+      },{fallback:label==='desktop Chromium',loc:location.id,centerId:center.id});
+      const masterRows=page.locator('#orderFileProducts [data-order-product]');
+      await page.locator('#orderFileSearch').fill('QA master scroll');
+      await page.waitForFunction(()=>document.querySelector('#masterVisibleCount')?.textContent.includes('de 170 productos'));
+      assert.ok(masterRequests>0,'large fixture reached master order');
+      assert.equal(await page.locator('#masterLoadMore').count(),0,'no manual pagination button');
+      const initialCount=await masterRows.count();assert.ok(initialCount>=80&&initialCount<170);
+      const first=masterRows.first().locator('[data-core-quantity]');await first.fill('7');
+      await first.evaluate(el=>{window.__masterFirstInput=el});
+      const requestsBeforeScroll=masterRequests;
+      for(let i=0;i<6;i++){
+        const n=await masterRows.count();if(n===170)break;
+        await masterRows.last().scrollIntoViewIfNeeded();
+        await page.waitForFunction(count=>document.querySelectorAll('#orderFileProducts [data-order-product]').length>count,n,{timeout:15000});
+      }
+      assert.equal(await masterRows.count(),170);
+      assert.equal(await page.locator('#masterLoadSentinel').isVisible(),false);
+      assert.equal(await first.evaluate(el=>el===window.__masterFirstInput&&el.value==='7'),true,'append preserves original edited input');
+      const ids=await masterRows.evaluateAll(rows=>rows.map(row=>row.dataset.orderProduct));assert.equal(new Set(ids).size,170);
+      assert.equal(masterRequests,requestsBeforeScroll,'scroll does not fetch products again');
+      await page.locator('#masterSelectedOnly').click();await page.waitForFunction(()=>document.querySelector('#masterVisibleCount')?.textContent.includes('1 de 1 productos'));
+      assert.equal(await masterRows.count(),1);assert.equal(await masterRows.first().locator('[data-core-quantity]').inputValue(),'7');
+      await page.locator('#masterSelectedOnly').click();await page.waitForFunction(()=>document.querySelector('#masterVisibleCount')?.textContent.includes('de 170 productos'));
+      assert.ok(await masterRows.count()<170,'filter resets mounted window');
+      await snapshot('master-list');
+      await page.locator('#modalClose').click();await page.locator('#modal').waitFor({state:'hidden'});
+      await page.evaluate(()=>{if(window.__masterObserver){window.IntersectionObserver=window.__masterObserver;delete window.__masterObserver}delete window.__masterFirstInput;for(const key of Object.keys(localStorage))if(key.startsWith('nuvasto:master-draft:'))localStorage.removeItem(key)});
+      await page.unroute(masterProductsRoute);
+      // Keep the synthetic autosave interception for the lifetime of this test context.
+      console.log('Master order automatic pagination PASS: 170 unique rows, preserved quantity, filter reset, no refetch',label);
+
     }
     await page.evaluate(async()=>{const {openRoute}=await import('/app-router.js');await openRoute('audit')});
     await page.locator('#v113AuditConfig').click();await page.locator('#v113AuditConfig.primary').waitFor({state:'visible'});
